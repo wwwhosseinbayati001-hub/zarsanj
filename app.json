@@ -1,7 +1,8 @@
 {
   "expo": {
-    "name": "زرسنج | تحلیل و حباب طلا",
-    "slug": "zarsanj",
+        "name": "زرسنج | تحلیل و حباب طلا",
+    "slug": "hosseinbayati",
+    "owner": "hosseinbayati001s-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -40,7 +41,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "b42a2bb7-bb6b-4560-b6f4-a690bf074ae9"
+        "projectId": "1d0bca31-0dd2-4726-b445-12271f0c81f7"
       }
     }
   }
