@@ -1,8 +1,8 @@
 {
   "expo": {
-        "name": "زرسنج | تحلیل و حباب طلا",
-    "slug": "hosseinbayati",
-    "owner": "hosseinbayati001s-team",
+    "name": "زرسنج | تحلیل و حباب طلا",
+    "slug": "zarsanj",
+    "owner": "hosseinbayati",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -12,16 +12,12 @@
       "resizeMode": "contain",
       "backgroundColor": "#0B0B0F"
     },
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "ir.hossein.zarsanj",
       "infoPlist": {
-        "NSAppTransportSecurity": {
-          "NSAllowsArbitraryLoads": true
-        }
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }
       }
     },
     "android": {
