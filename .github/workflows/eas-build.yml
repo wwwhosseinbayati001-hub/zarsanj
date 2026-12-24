@@ -1,7 +1,4 @@
-name: Build Android APK
-
-on:
-  name: Build APK
+name: Build APK
 
 on:
   push:
