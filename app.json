@@ -1,8 +1,7 @@
 {
   "expo": {
     "name": "زرسنج | تحلیل و حباب طلا",
-    "slug": "hosseinbayati",
-    "owner": "hosseinbayati001s-team",
+    "slug": "zarsanj",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -37,7 +36,6 @@
     "android": {
       "package": "ir.hossein.zarsanj",
       "versionCode": 1,
-      "minSdkVersion": 23,
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE"
