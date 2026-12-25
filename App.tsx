@@ -1,1113 +1,830 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
-  SafeAreaView,
-  View,
+  Alert,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
-  StyleSheet,
+  View,
   ActivityIndicator,
   RefreshControl,
-  StatusBar,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
+import {
+  Activity,
+  Calculator,
+  Coins,
+  Gem,
+  PieChart,
+  Plus,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+  RefreshCw,
+} from 'lucide-react-native';
+import {
+  calculateJewelry,
+  calculateCoinBubble,
+  mithqalToGram18,
+  gram18ToMithqal,
+  convertKaratPrice,
+  fearGreedFromBubble,
+  simulateScenario,
+  COINS,
+  CoinKey,
+  toNumber,
+} from './src/utils/goldCalculations';
+import { TAPSELL } from './src/config/tapsell';
 
-// --- رابط‌ها و ساختار داده‌ها ---
-interface MarketRate {
-  key: string;
-  name: string;
-  category: 'gold' | 'coin' | 'currency' | 'global';
-  priceToman: number;
-  changePercent?: number;
-  unit: string;
-  isStale?: boolean;
-}
+type Tab = 'jewelry' | 'coins' | 'melted' | 'scenario' | 'portfolio';
+type Holding = { id: string; label: string; grams: number; buyPrice: number; date: string };
 
-type TabType = 'rates' | 'calc' | 'analysis' | 'settings';
-type CalcSubType = 'buy' | 'sell' | 'exchange' | 'bubble';
-
-const THEME = {
+const C = {
   bg: '#0B0D12',
-  card: '#151922',
-  border: '#232936',
+  panel: '#141821',
+  panel2: '#1B202B',
   gold: '#E5B95C',
-  goldLight: '#FFF1D0',
-  text: '#FFFFFF',
-  textMuted: '#8E9BAE',
+  gold2: '#F3D98C',
+  text: '#F7F5EF',
+  muted: '#9299A8',
   green: '#59D6A1',
-  red: '#FF6B6B',
-  inputBg: '#1C2230',
+  red: '#FF7D83',
+  border: '#262C38',
+  purple: '#A995FF',
 };
 
-const fmt = (num: number): string => {
-  if (isNaN(num) || num === null || num === undefined) return '۰';
-  return Math.round(num)
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-};
+const ARZDIGITAL_API_KEY = 'arz_MscGYLS1Az2lbbZ0f1wqmcx28ByUbbezHcxXE7bx';
+const CACHE_KEY_PRICES = 'zarsanj_live_prices';
+const CACHE_KEY_HOLDINGS = 'zarsanj_holdings';
+
+const fmt = (n: number, digits = 0) =>
+  Number.isFinite(n) ? Math.round(n).toLocaleString('fa-IR', { maximumFractionDigits: digits }) : '۰';
+
+const Field = ({
+  label,
+  value,
+  onChangeText,
+  suffix,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (t: string) => void;
+  suffix?: string;
+  placeholder?: string;
+}) => (
+  <View style={styles.fieldContainer}>
+    <Text style={styles.fieldLabel}>{label}</Text>
+    <View style={styles.inputWrap}>
+      <TextInput
+        style={styles.input}
+        keyboardType="decimal-pad"
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={C.muted}
+      />
+      {suffix ? <Text style={styles.suffix}>{suffix}</Text> : null}
+    </View>
+  </View>
+);
+
+const Card = ({ children, style }: { children: React.ReactNode; style?: any }) => (
+  <View style={[styles.card, style]}>{children}</View>
+);
+
+const Title = ({ title, sub, icon: Icon }: { title: string; sub?: string; icon?: any }) => (
+  <View style={styles.titleWrap}>
+    <View style={styles.titleRight}>
+      {Icon && (
+        <View style={styles.iconCircle}>
+          <Icon size={18} color={C.gold} />
+        </View>
+      )}
+      <View>
+        <Text style={styles.titleText}>{title}</Text>
+        {sub ? <Text style={styles.titleSub}>{sub}</Text> : null}
+      </View>
+    </View>
+  </View>
+);
+
+const ResultRow = ({
+  label,
+  value,
+  gold,
+  color,
+}: {
+  label: string;
+  value: string;
+  gold?: boolean;
+  color?: string;
+}) => (
+  <View style={styles.resultRow}>
+    <Text style={styles.resultLabel}>{label}</Text>
+    <Text style={[styles.resultValue, gold && styles.goldText, color ? { color } : null]}>
+      {value}
+    </Text>
+  </View>
+);
+
+const AdPlaceholder = () => (
+  <Card style={styles.adCard}>
+    <View style={styles.adBadge}>
+      <Text style={styles.adBadgeText}>تبلیغات تپسل</Text>
+    </View>
+    <Text style={styles.adDesc}>فضای استاندارد بنر نیتیو زرسنج</Text>
+  </Card>
+);
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabType>('rates');
-  const [calcSubTab, setCalcSubTab] = useState<CalcSubType>('buy');
-  const [rateFilter, setRateFilter] = useState<'all' | 'gold' | 'coin' | 'currency' | 'global'>('all');
+  const [tab, setTab] = useState<Tab>('jewelry');
 
-  const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [lastUpdated, setLastUpdated] = useState<string>('');
-  const [rates, setRates] = useState<Record<string, MarketRate>>({});
+  // Input states
+  const [gramPrice, setGramPrice] = useState('3500000');
+  const [weight, setWeight] = useState('2');
+  const [wage, setWage] = useState('15');
+  const [ounce, setOunce] = useState('2650');
+  const [dollar, setDollar] = useState('700000');
+  const [coinMarket, setCoinMarket] = useState('75000000');
+  const [coin, setCoin] = useState<CoinKey>('emami');
+  const [minting, setMinting] = useState('0');
 
-  // استیت‌های ماشین‌حساب
-  const [gramPrice, setGramPrice] = useState<string>('4500000');
-  const [weight, setWeight] = useState<string>('2.5');
-  const [wage, setWage] = useState<string>('12');
-  const [profit, setProfit] = useState<string>('7');
+  // Melted Tab states
+  const [mithqal, setMithqal] = useState('');
+  const [gram, setGram] = useState('');
+  const [karatPrice, setKaratPrice] = useState('3500000');
+  const [fromKarat, setFromKarat] = useState('740');
+  const [toKarat, setToKarat] = useState('750');
 
-  // تعویض طلا
-  const [oldWeight, setOldWeight] = useState<string>('3.0');
-  const [newWeight, setNewWeight] = useState<string>('3.5');
-  const [newWage, setNewWage] = useState<string>('15');
+  // Scenario Tab states
+  const [forecastOunce, setForecastOunce] = useState('2800');
+  const [forecastDollar, setForecastDollar] = useState('750000');
 
-  // حباب‌سنج
-  const [ouncePrice, setOuncePrice] = useState<string>('2650');
-  const [dollarPrice, setDollarPrice] = useState<string>('70000');
-  const [coinMarketPrice, setCoinMarketPrice] = useState<string>('52000000');
-  const [selectedCoin, setSelectedCoin] = useState<'emami' | 'bahar' | 'half' | 'quarter' | 'grami'>('emami');
+  // Portfolio states
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [holdingGrams, setHoldingGrams] = useState('1');
+  const [holdingPrice, setHoldingPrice] = useState('3500000');
+  const [holdingLabel, setHoldingLabel] = useState('طلای ۱۸ عیار');
 
-  // دریافت نرخ‌ها از API
-  const fetchRates = async () => {
-    try {
-      // 1. دریافت نرخ‌های ایران (بر حسب تومان)
-      const resIran = await fetch(
-        'https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/latest-toman.json'
-      );
-      const iranData = await resIran.json();
+  // Network & Price Loading states
+  const [loadingPrices, setLoadingPrices] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string>('داده آفلاین');
 
-      // 2. دریافت کریپتو و اونس جهانی
-      let btcUsd = 0;
-      let ethUsd = 0;
-      let paxgUsd = 2650;
-      try {
-        const resCrypto = await fetch(
-          'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,pax-gold&vs_currencies=usd'
-        );
-        const cryptoData = await resCrypto.json();
-        btcUsd = cryptoData.bitcoin?.usd || 0;
-        ethUsd = cryptoData.ethereum?.usd || 0;
-        paxgUsd = cryptoData['pax-gold']?.usd || 2650;
-      } catch (err) {
-        console.log('Crypto fetch fallback used');
-      }
-
-      const usdFree = iranData['USD_IRR_FREE']?.p || 70000;
-      const g18 = iranData['GOLD_18K_IRR']?.p || 4500000;
-
-      // تنظیم پیش‌فرض‌های ماشین‌حساب با دیتای زنده
-      if (g18 > 0) setGramPrice(g18.toString());
-      if (usdFree > 0) setDollarPrice(usdFree.toString());
-      if (paxgUsd > 0) setOuncePrice(Math.round(paxgUsd).toString());
-      if (iranData['COIN_EMAMI_IRR']?.p) {
-        setCoinMarketPrice(iranData['COIN_EMAMI_IRR'].p.toString());
-      }
-
-      const parsedRates: Record<string, MarketRate> = {
-        // طلا
-        GOLD_18K: {
-          key: 'GOLD_18K',
-          name: 'طلای ۱۸ عیار',
-          category: 'gold',
-          priceToman: g18,
-          changePercent: iranData['GOLD_18K_IRR']?.dp,
-          unit: 'گرم',
-        },
-        GOLD_24K: {
-          key: 'GOLD_24K',
-          name: 'طلای ۲۴ عیار',
-          category: 'gold',
-          priceToman: iranData['GOLD_24K_IRR']?.p || Math.round((g18 * 24) / 18),
-          changePercent: iranData['GOLD_24K_IRR']?.dp,
-          unit: 'گرم',
-        },
-        MITHQAL: {
-          key: 'MITHQAL',
-          name: 'مثقال طلا (مظنه)',
-          category: 'gold',
-          priceToman: iranData['GOLD_MITHQAL_IRR']?.p || Math.round(g18 * 4.6083),
-          changePercent: iranData['GOLD_MITHQAL_IRR']?.dp,
-          unit: 'مثقال',
-        },
-        GOLD_USED: {
-          key: 'GOLD_USED',
-          name: 'طلای دست دوم',
-          category: 'gold',
-          priceToman: iranData['GOLD_USED_IRR']?.p || Math.round(g18 * 0.98),
-          unit: 'گرم',
-        },
-
-        // سکه‌ها
-        COIN_EMAMI: {
-          key: 'COIN_EMAMI',
-          name: 'سکه امامی (طرح جدید)',
-          category: 'coin',
-          priceToman: iranData['COIN_EMAMI_IRR']?.p || 52000000,
-          changePercent: iranData['COIN_EMAMI_IRR']?.dp,
-          unit: 'تمام',
-        },
-        COIN_BAHAR: {
-          key: 'COIN_BAHAR',
-          name: 'سکه بهار آزادی (قدیم)',
-          category: 'coin',
-          priceToman: iranData['COIN_BAHAR_IRR']?.p || 49000000,
-          changePercent: iranData['COIN_BAHAR_IRR']?.dp,
-          unit: 'تمام',
-        },
-        COIN_HALF: {
-          key: 'COIN_HALF',
-          name: 'نیم سکه بهار آزادی',
-          category: 'coin',
-          priceToman: iranData['COIN_HALF_IRR']?.p || 27000000,
-          unit: 'عدد',
-        },
-        COIN_QUARTER: {
-          key: 'COIN_QUARTER',
-          name: 'ربع سکه بهار آزادی',
-          category: 'coin',
-          priceToman: iranData['COIN_QUARTER_IRR']?.p || 17000000,
-          unit: 'عدد',
-        },
-        COIN_GRAMI: {
-          key: 'COIN_GRAMI',
-          name: 'سکه یک گرمی',
-          category: 'coin',
-          priceToman: iranData['COIN_GRAMI_IRR']?.p || 8500000,
-          unit: 'عدد',
-        },
-
-        // ارزها
-        USD_FREE: {
-          key: 'USD_FREE',
-          name: 'دلار آمریکا (آزاد)',
-          category: 'currency',
-          priceToman: usdFree,
-          changePercent: iranData['USD_IRR_FREE']?.dp,
-          unit: 'اسکناس',
-        },
-        USDT: {
-          key: 'USDT',
-          name: 'تتر (USDT)',
-          category: 'currency',
-          priceToman: iranData['USDT_IRR']?.p || usdFree,
-          unit: 'تتر',
-        },
-        AED: {
-          key: 'AED',
-          name: 'درهم امارات',
-          category: 'currency',
-          priceToman: iranData['AED_IRR_FREE']?.p || Math.round(usdFree / 3.67),
-          unit: 'اسکناس',
-        },
-        EUR: {
-          key: 'EUR',
-          name: 'یورو',
-          category: 'currency',
-          priceToman: iranData['EUR_IRR_FREE']?.p || Math.round(usdFree * 1.05),
-          unit: 'اسکناس',
-        },
-        GBP: {
-          key: 'GBP',
-          name: 'پوند انگلیس',
-          category: 'currency',
-          priceToman: iranData['GBP_IRR_FREE']?.p || Math.round(usdFree * 1.26),
-          unit: 'اسکناس',
-        },
-        IQD: {
-          key: 'IQD',
-          name: 'دینار عراق (۱۰۰۰ دینار)',
-          category: 'currency',
-          priceToman: iranData['IQD_IRR_FREE']?.p || Math.round((usdFree / 1310) * 1000),
-          unit: '۱۰۰۰ دینار',
-        },
-
-        // جهانی و کریپتو
-        GOLD_OUNCE: {
-          key: 'GOLD_OUNCE',
-          name: 'انس جهانی طلا',
-          category: 'global',
-          priceToman: Math.round(paxgUsd * usdFree),
-          changePercent: 0,
-          unit: `$${Math.round(paxgUsd)}`,
-        },
-        BTC: {
-          key: 'BTC',
-          name: 'بیت‌کوین (BTC)',
-          category: 'global',
-          priceToman: Math.round(btcUsd * usdFree),
-          unit: `$${fmt(btcUsd)}`,
-        },
-        ETH: {
-          key: 'ETH',
-          name: 'اتریوم (ETH)',
-          category: 'global',
-          priceToman: Math.round(ethUsd * usdFree),
-          unit: `$${fmt(ethUsd)}`,
-        },
-      };
-
-      setRates(parsedRates);
-      const now = new Date();
-      setLastUpdated(
-        `${now.getHours().toString().padStart(2, '۰')}:${now.getMinutes().toString().padStart(2, '۰')}`
-      );
-      await AsyncStorage.setItem('zarsanj_cached_rates', JSON.stringify(parsedRates));
-    } catch (e) {
-      console.error('Error fetching rates:', e);
-      const cached = await AsyncStorage.getItem('zarsanj_cached_rates');
-      if (cached) setRates(JSON.parse(cached));
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
+  // Load Holdings from storage
   useEffect(() => {
-    fetchRates();
+    (async () => {
+      try {
+        const v = await AsyncStorage.getItem(CACHE_KEY_HOLDINGS);
+        if (v) setHoldings(JSON.parse(v));
+      } catch (e) {
+        console.error('Error loading holdings:', e);
+      }
+    })();
   }, []);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchRates();
+  // Save Holdings
+  useEffect(() => {
+    AsyncStorage.setItem(CACHE_KEY_HOLDINGS, JSON.stringify(holdings)).catch(console.error);
+  }, [holdings]);
+
+  // Load Cached Live Prices on Startup
+  useEffect(() => {
+    (async () => {
+      try {
+        const cached = await AsyncStorage.getItem(CACHE_KEY_PRICES);
+        if (cached) {
+          const data = JSON.parse(cached);
+          if (data.gramPrice) setGramPrice(String(data.gramPrice));
+          if (data.ounce) setOunce(String(data.ounce));
+          if (data.dollar) setDollar(String(data.dollar));
+          if (data.coinMarket) setCoinMarket(String(data.coinMarket));
+          if (data.updatedAt) setLastUpdated(data.updatedAt);
+        }
+      } catch (err) {
+        console.error('Error reading cached prices', err);
+      }
+    })();
+  }, []);
+
+  // Fetch Live Prices from Arzdigital API
+  const fetchLivePrices = useCallback(async () => {
+    setLoadingPrices(true);
+    try {
+      const response = await fetch('https://api.arzdigital.com/v1/prices', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${ARZDIGITAL_API_KEY}`,
+          Accept: 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`API status: ${response.status}`);
+      }
+
+      const res = await response.json();
+      const items = res?.data || res;
+
+      let newGram = '';
+      let newOunce = '';
+      let newDollar = '';
+      let newCoin = '';
+
+      if (Array.isArray(items)) {
+        items.forEach((item: any) => {
+          const slug = item?.slug?.toLowerCase() || item?.key?.toLowerCase();
+          const p = item?.price_irr ? Math.round(item.price_irr / 10) : item?.price_toman || item?.price;
+
+          if (slug === 'geram18' || slug === 'gold_18k') newGram = String(p);
+          else if (slug === 'ounce' || slug === 'xau') newOunce = String(item?.price_usd || item?.price || 2650);
+          else if (slug === 'usd' || slug === 'dollar') newDollar = String(p);
+          else if (slug === 'emami' || slug === 'sekeh_emami') newCoin = String(p);
+        });
+      } else if (typeof items === 'object' && items !== null) {
+        if (items.geram18) newGram = String(items.geram18.price_toman || items.geram18.price || items.geram18);
+        if (items.ounce) newOunce = String(items.ounce.price_usd || items.ounce.price || items.ounce);
+        if (items.usd) newDollar = String(items.usd.price_toman || items.usd.price || items.usd);
+        if (items.emami) newCoin = String(items.emami.price_toman || items.emami.price || items.emami);
+      }
+
+      const timeStr = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+
+      if (newGram) setGramPrice(newGram);
+      if (newOunce) setOunce(newOunce);
+      if (newDollar) setDollar(newDollar);
+      if (newCoin) setCoinMarket(newCoin);
+      setLastUpdated(`امروز ساعت ${timeStr}`);
+
+      // Cache locally
+      await AsyncStorage.setItem(
+        CACHE_KEY_PRICES,
+        JSON.stringify({
+          gramPrice: newGram || gramPrice,
+          ounce: newOunce || ounce,
+          dollar: newDollar || dollar,
+          coinMarket: newCoin || coinMarket,
+          updatedAt: `امروز ساعت ${timeStr}`,
+        })
+      );
+    } catch (err: any) {
+      console.warn('Live price fetch fallback:', err.message);
+      Alert.alert('اطلاع', 'در حال حاضر ارتباط با سرور قیمت‌ها برقرار نشد؛ از آخرین نرخ‌های ذخیره‌شده استفاده می‌شود.');
+    } finally {
+      setLoadingPrices(false);
+    }
+  }, [gramPrice, ounce, dollar, coinMarket]);
+
+  // Initial auto-fetch on mount
+  useEffect(() => {
+    fetchLivePrices();
+  }, []);
+
+  // Calculations
+  const jewelry = useMemo(
+    () =>
+      calculateJewelry({
+        weightGrams: toNumber(weight),
+        gram18Price: toNumber(gramPrice),
+        wagePercent: toNumber(wage),
+      }),
+    [weight, gramPrice, wage]
+  );
+
+  const bubble = useMemo(
+    () =>
+      calculateCoinBubble(
+        toNumber(coinMarket),
+        toNumber(ounce),
+        toNumber(dollar),
+        coin,
+        toNumber(minting)
+      ),
+    [coinMarket, ounce, dollar, coin, minting]
+  );
+
+  const mood = fearGreedFromBubble(bubble.bubblePercent);
+  const scenario = simulateScenario(toNumber(forecastOunce), toNumber(forecastDollar));
+
+  const portfolio = useMemo(() => {
+    const totalGrams = holdings.reduce((sum, h) => sum + h.grams, 0);
+    const totalCost = holdings.reduce((sum, h) => sum + h.grams * h.buyPrice, 0);
+    const currentValue = totalGrams * toNumber(gramPrice);
+    const profitLoss = currentValue - totalCost;
+    const profitPercent = totalCost > 0 ? (profitLoss / totalCost) * 100 : 0;
+    return { totalGrams, totalCost, currentValue, profitLoss, profitPercent };
+  }, [holdings, gramPrice]);
+
+  const tabs: { key: Tab; label: string; icon: any }[] = [
+    { key: 'jewelry', label: 'محاسبه', icon: Calculator },
+    { key: 'coins', label: 'سکه', icon: Coins },
+    { key: 'melted', label: 'آب‌شده', icon: Gem },
+    { key: 'scenario', label: 'سناریو', icon: Activity },
+    { key: 'portfolio', label: 'سبدبان', icon: PieChart },
+  ];
+
+  const addHolding = () => {
+    const g = toNumber(holdingGrams);
+    const p = toNumber(holdingPrice);
+    if (g <= 0 || p <= 0) {
+      Alert.alert('خطا', 'لطفاً وزن و قیمت خرید معتبر وارد کنید.');
+      return;
+    }
+    const newH: Holding = {
+      id: Date.now().toString(),
+      label: holdingLabel.trim() || 'طلای ۱۸ عیار',
+      grams: g,
+      buyPrice: p,
+      date: new Date().toLocaleDateString('fa-IR'),
+    };
+    setHoldings([newH, ...holdings]);
+    setHoldingGrams('1');
   };
 
-  // محاسبات طلا
-  const calcResults = useMemo(() => {
-    const pGram = parseFloat(gramPrice) || 0;
-    const w = parseFloat(weight) || 0;
-    const wg = parseFloat(wage) || 0;
-    const prf = parseFloat(profit) || 0;
-
-    // خرید طلا از مغازه
-    const rawGold = pGram * w;
-    const wageAmount = rawGold * (wg / 100);
-    const profitAmount = (rawGold + wageAmount) * (prf / 100);
-    const taxAmount = (wageAmount + profitAmount) * 0.09; // ۹ درصد مالیات فقط روی اجرت و سود
-    const totalBuy = rawGold + wageAmount + profitAmount + taxAmount;
-
-    // فروش طلا به مغازه (طلای بدون اجرت با کسر ۲ درصد سود خریدار)
-    const totalSell = rawGold * 0.98;
-
-    // تعویض طلا
-    const oW = parseFloat(oldWeight) || 0;
-    const nW = parseFloat(newWeight) || 0;
-    const nWg = parseFloat(newWage) || 0;
-    const oldSellVal = oW * pGram * 0.98;
-    const newRaw = nW * pGram;
-    const newWgVal = newRaw * (nWg / 100);
-    const newPrfVal = (newRaw + newWgVal) * 0.07;
-    const newTaxVal = (newWgVal + newPrfVal) * 0.09;
-    const newTotalVal = newRaw + newWgVal + newPrfVal + newTaxVal;
-    const exchangeDiff = newTotalVal - oldSellVal;
-
-    // حباب سکه
-    const oVal = parseFloat(ouncePrice) || 0;
-    const dVal = parseFloat(dollarPrice) || 0;
-    const mktVal = parseFloat(coinMarketPrice) || 0;
-
-    let coinWeight = 8.133;
-    if (selectedCoin === 'bahar') coinWeight = 8.133;
-    if (selectedCoin === 'half') coinWeight = 4.066;
-    if (selectedCoin === 'quarter') coinWeight = 2.033;
-    if (selectedCoin === 'grami') coinWeight = 1.01;
-
-    // ارزش ذاتی بر اساس اونس جهانی و دلار آزاد
-    const intrinsicValue = (oVal * dVal * coinWeight * 0.9) / 31.1035;
-    const bubbleAmount = mktVal - intrinsicValue;
-    const bubblePercent = intrinsicValue > 0 ? (bubbleAmount / intrinsicValue) * 100 : 0;
-
-    return {
-      rawGold,
-      wageAmount,
-      profitAmount,
-      taxAmount,
-      totalBuy,
-      totalSell,
-      exchangeDiff,
-      intrinsicValue,
-      bubbleAmount,
-      bubblePercent,
-    };
-  }, [
-    gramPrice,
-    weight,
-    wage,
-    profit,
-    oldWeight,
-    newWeight,
-    newWage,
-    ouncePrice,
-    dollarPrice,
-    coinMarketPrice,
-    selectedCoin,
-  ]);
-
-  const filteredRates = useMemo(() => {
-    const list = Object.values(rates);
-    if (rateFilter === 'all') return list;
-    return list.filter((item) => item.category === rateFilter);
-  }, [rates, rateFilter]);
+  const deleteHolding = (id: string) => {
+    Alert.alert('حذف دارایی', 'آیا از حذف این ردیف مطمئن هستید؟', [
+      { text: 'انصراف', style: 'cancel' },
+      {
+        text: 'حذف',
+        style: 'destructive',
+        onPress: () => setHoldings(holdings.filter((h) => h.id !== id)),
+      },
+    ]);
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="light-content" backgroundColor={THEME.bg} />
+      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
 
-      {/* نوار بالای صفحه (Header) */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.badgeLive}>
-            <View style={styles.dotLive} />
-            <Text style={styles.badgeText}>{lastUpdated ? `بروز: ${lastUpdated}` : 'زنده'}</Text>
+      {/* Header Top Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.brandRow}>
+          <View style={styles.logoBadge}>
+            <Text style={styles.logoBadgeText}>ز</Text>
+          </View>
+          <View>
+            <Text style={styles.brandTitle}>زر‌سنج</Text>
+            <Text style={styles.brandSubtitle}>تحلیل و حباب هوشمند طلا</Text>
           </View>
         </View>
-        <Text style={styles.headerTitle}>زَرسَنج</Text>
+
+        <TouchableOpacity
+          onPress={fetchLivePrices}
+          disabled={loadingPrices}
+          style={styles.liveBadge}
+          activeOpacity={0.8}
+        >
+          {loadingPrices ? (
+            <ActivityIndicator size="small" color={C.gold} />
+          ) : (
+            <>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveText}>قیمت زنده</Text>
+              <RefreshCw size={12} color={C.gold} style={{ marginRight: 4 }} />
+            </>
+          )}
+        </TouchableOpacity>
       </View>
 
-      {/* بدنه محتوا */}
-      <View style={styles.body}>
-        {activeTab === 'rates' && (
-          <ScrollView
-            style={styles.container}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
-          >
-            {/* فیلتر دسته‌بندی نرخ‌ها */}
-            <View style={styles.filterRow}>
-              {(['all', 'gold', 'coin', 'currency', 'global'] as const).map((cat) => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.filterChip, rateFilter === cat && styles.filterChipActive]}
-                  onPress={() => setRateFilter(cat)}
-                >
-                  <Text style={[styles.filterChipText, rateFilter === cat && styles.filterChipTextActive]}>
-                    {cat === 'all'
-                      ? 'همه'
-                      : cat === 'gold'
-                      ? 'طلا'
-                      : cat === 'coin'
-                      ? 'سکه'
-                      : cat === 'currency'
-                      ? 'ارز آزاد'
-                      : 'جهانی'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+      {/* Main Tab Navigation */}
+      <View style={styles.navBar}>
+        {tabs.map((t) => {
+          const active = tab === t.key;
+          const IconComponent = t.icon;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.tabButton, active && styles.tabButtonActive]}
+              onPress={() => setTab(t.key)}
+              activeOpacity={0.7}
+            >
+              <IconComponent size={18} color={active ? C.gold : C.muted} />
+              <Text style={[styles.tabButtonText, active && styles.tabButtonTextActive]}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
-            {loading ? (
-              <ActivityIndicator size="large" color={THEME.gold} style={{ marginTop: 40 }} />
-            ) : (
-              <View style={styles.ratesGrid}>
-                {filteredRates.map((item) => (
-                  <View key={item.key} style={styles.rateCard}>
-                    <View style={styles.rateCardHeader}>
-                      <Text style={styles.rateUnit}>{item.unit}</Text>
-                      <Text style={styles.rateName}>{item.name}</Text>
-                    </View>
-                    <View style={styles.rateCardFooter}>
-                      {item.changePercent !== undefined && (
-                        <Text
-                          style={[
-                            styles.rateChange,
-                            { color: item.changePercent >= 0 ? THEME.green : THEME.red },
-                          ]}
-                        >
-                          {item.changePercent >= 0 ? '+' : ''}
-                          {item.changePercent.toFixed(1)}%
-                        </Text>
-                      )}
-                      <Text style={styles.ratePrice}>{fmt(item.priceToman)} ت</Text>
-                    </View>
-                  </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={loadingPrices}
+            onRefresh={fetchLivePrices}
+            tintColor={C.gold}
+            colors={[C.gold]}
+          />
+        }
+      >
+        {/* Dynamic Hero Gradient Card */}
+        <LinearGradient
+          colors={['#1F2430', '#141821']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.heroCard}
+        >
+          <View style={styles.heroHeader}>
+            <Text style={styles.heroSub}>پایگاه تحلیل داده زر‌سنج</Text>
+            <Sparkles size={18} color={C.gold} />
+          </View>
+          <Text style={styles.heroMain}>
+            {tab === 'jewelry' && 'محاسبه دقیق خرید طلا با فرمول صنف'}
+            {tab === 'coins' && 'سنجش حباب سکه و تحلیل شاخص طمع'}
+            {tab === 'melted' && 'محاسبات آب‌شده، مثقال و تبدیل عیار'}
+            {tab === 'scenario' && 'شبیه‌ساز و پیش‌بینی قیمت آینده'}
+            {tab === 'portfolio' && 'سبدبان و مدیریت سرمایه‌گذاری طلا'}
+          </Text>
+
+          <View style={styles.heroMetaRow}>
+            <View style={styles.heroMetaItem}>
+              <Text style={styles.heroMetaLabel}>طلای ۱۸ عیار</Text>
+              <Text style={styles.heroMetaVal}>{fmt(toNumber(gramPrice))} ت</Text>
+            </View>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroMetaItem}>
+              <Text style={styles.heroMetaLabel}>انس جهانی</Text>
+              <Text style={styles.heroMetaVal}>${fmt(toNumber(ounce))}</Text>
+            </View>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroMetaItem}>
+              <Text style={styles.heroMetaLabel}>وضعیت نرخ</Text>
+              <Text style={[styles.heroMetaVal, { color: C.green }]}>{lastUpdated}</Text>
+            </View>
+          </View>
+        </LinearGradient>
+
+        {/* TAB 1: JEWELRY CALCULATOR */}
+        {tab === 'jewelry' && (
+          <View>
+            <Card>
+              <Title title="مشخصات طلای ویترینی" sub="قیمت، وزن و اجرت ساخت" icon={Calculator} />
+              <Field
+                label="قیمت هر گرم طلای ۱۸ عیار خام"
+                value={gramPrice}
+                onChangeText={setGramPrice}
+                suffix="تومان"
+              />
+              <Field
+                label="وزن طلا"
+                value={weight}
+                onChangeText={setWeight}
+                suffix="گرم"
+                placeholder="مثلاً 2.45"
+              />
+              <Field
+                label="درصد اجرت ساخت طلافروش"
+                value={wage}
+                onChangeText={setWage}
+                suffix="درصد"
+                placeholder="مثلاً 15"
+              />
+            </Card>
+
+            <Card style={styles.resultCard}>
+              <Title title="فاکتور نهایی صنف طلا" sub="بر اساس مصوبه رسمی اتحادیه" icon={TrendingUp} />
+              <ResultRow label="ارزش طلای خام" value={`${fmt(jewelry.baseValue)} تومان`} />
+              <ResultRow label="اجرت ساخت" value={`${fmt(jewelry.wage)} تومان`} />
+              <ResultRow label="سود طلافروش (۷٪)" value={`${fmt(jewelry.profit)} تومان`} />
+              <ResultRow label="مالیات بر ارزش افزوده (۹٪)" value={`${fmt(jewelry.vat)} تومان`} />
+              <View style={styles.hr} />
+              <ResultRow
+                label="مبلغ قابل پرداخت فاکتور"
+                value={`${fmt(jewelry.total)} تومان`}
+                gold
+              />
+            </Card>
+          </View>
+        )}
+
+        {/* TAB 2: COIN BUBBLE */}
+        {tab === 'coins' && (
+          <View>
+            <Card>
+              <Title title="انتخاب نوع مسکوک" sub="سکه بهار آزادی، امامی یا گرمی" icon={Coins} />
+              <View style={styles.coinSelectRow}>
+                {(Object.keys(COINS) as CoinKey[]).map((k) => (
+                  <TouchableOpacity
+                    key={k}
+                    style={[styles.coinChip, coin === k && styles.coinChipActive]}
+                    onPress={() => setCoin(k)}
+                  >
+                    <Text style={[styles.coinChipText, coin === k && styles.coinChipTextActive]}>
+                      {COINS[k].label}
+                    </Text>
+                  </TouchableOpacity>
                 ))}
               </View>
-            )}
-          </ScrollView>
+
+              <Field
+                label="قیمت در بازار آزاد"
+                value={coinMarket}
+                onChangeText={setCoinMarket}
+                suffix="تومان"
+              />
+              <Field
+                label="قیمت انس جهانی طلا"
+                value={ounce}
+                onChangeText={setOunce}
+                suffix="دلار"
+              />
+              <Field
+                label="نرخ دلار آزاد بازار"
+                value={dollar}
+                onChangeText={setDollar}
+                suffix="تومان"
+              />
+              <Field
+                label="حق ضرب بانکی (اختیاری)"
+                value={minting}
+                onChangeText={setMinting}
+                suffix="تومان"
+              />
+            </Card>
+
+            <Card style={styles.resultCard}>
+              <Title title="سنجش حباب و ارزش ذاتی" sub="فرمول رسمی بورس و بانک کارگشایی" />
+              <ResultRow label="ارزش ذاتی سکه" value={`${fmt(bubble.intrinsicValue)} تومان`} />
+              <ResultRow
+                label="مبلغ حباب"
+                value={`${fmt(Math.abs(bubble.bubbleAmount))} تومان`}
+                color={bubble.bubbleAmount > 0 ? C.red : C.green}
+              />
+              <ResultRow
+                label="درصد حباب"
+                value={`${bubble.bubblePercent.toFixed(1)}٪`}
+                gold
+              />
+              <View style={styles.hr} />
+              <ResultRow
+                label="شاخص احساسات و طمع"
+                value={`${mood.label} (${mood.score} از ۱۰۰)`}
+                color={mood.score > 60 ? C.red : C.green}
+              />
+            </Card>
+          </View>
         )}
 
-        {activeTab === 'calc' && (
-          <ScrollView style={styles.container}>
-            {/* زیرتب‌های ماشین‌حساب */}
-            <View style={styles.subTabBar}>
-              {(['buy', 'sell', 'exchange', 'bubble'] as const).map((st) => (
-                <TouchableOpacity
-                  key={st}
-                  style={[styles.subTabItem, calcSubTab === st && styles.subTabItemActive]}
-                  onPress={() => setCalcSubTab(st)}
-                >
-                  <Text style={[styles.subTabText, calcSubTab === st && styles.subTabTextActive]}>
-                    {st === 'buy'
-                      ? 'خرید طلا'
-                      : st === 'sell'
-                      ? 'فروش طلا'
-                      : st === 'exchange'
-                      ? 'تعویض طلا'
-                      : 'حباب‌سنج'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+        {/* TAB 3: MELTED GOLD */}
+        {tab === 'melted' && (
+          <View>
+            <Card>
+              <Title title="تبدیل مثقال به گرم ۱۸ عیار" sub="مبنای مظنه بازار طلای تهران" icon={Gem} />
+              <Field
+                label="قیمت یک مثقال طلا (مظنه)"
+                value={mithqal}
+                onChangeText={(t) => {
+                  setMithqal(t);
+                  const p = toNumber(t);
+                  setGram(p > 0 ? String(Math.round(mithqalToGram18(p))) : '');
+                }}
+                suffix="تومان"
+              />
+              <Field
+                label="معادل یک گرم طلای ۱۸ عیار"
+                value={gram}
+                onChangeText={(t) => {
+                  setGram(t);
+                  const p = toNumber(t);
+                  setMithqal(p > 0 ? String(Math.round(gram18ToMithqal(p))) : '');
+                }}
+                suffix="تومان"
+              />
+            </Card>
 
-            {/* فرم خرید */}
-            {calcSubTab === 'buy' && (
-              <View style={styles.calcBox}>
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>قیمت طلای ۱۸ عیار (تومان):</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={gramPrice}
-                    onChangeText={setGramPrice}
-                  />
+            <Card style={styles.resultCard}>
+              <Title title="تبدیل عیار به عیار" sub="محاسبه قیمت طلا در عیارهای گوناگون" />
+              <Field
+                label="قیمت طلای مبدا"
+                value={karatPrice}
+                onChangeText={setKaratPrice}
+                suffix="تومان"
+              />
+              <View style={styles.row}>
+                <View style={{ flex: 1, marginLeft: 8 }}>
+                  <Field label="از عیار" value={fromKarat} onChangeText={setFromKarat} placeholder="740" />
                 </View>
-
-                <View style={styles.inputRow}>
-                  <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                    <Text style={styles.inputLabel}>وزن (گرم):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={weight}
-                      onChangeText={setWeight}
-                    />
-                  </View>
-                  <View style={[styles.inputGroup, { flex: 1, marginLeft: 8 }]}>
-                    <Text style={styles.inputLabel}>اجرت ساخت (%):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={wage}
-                      onChangeText={setWage}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.resultCard}>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.rawGold)} تومان</Text>
-                    <Text style={styles.resLbl}>ارزش خام طلا:</Text>
-                  </View>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.wageAmount)} تومان</Text>
-                    <Text style={styles.resLbl}>اجرت ساخت:</Text>
-                  </View>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.profitAmount)} تومان</Text>
-                    <Text style={styles.resLbl}>سود فروشنده ({profit}%):</Text>
-                  </View>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.taxAmount)} تومان</Text>
-                    <Text style={styles.resLbl}>مالیات ارزش افزوده (۹٪):</Text>
-                  </View>
-                  <View style={[styles.resRow, styles.resTotalRow]}>
-                    <Text style={styles.resTotalVal}>{fmt(calcResults.totalBuy)} تومان</Text>
-                    <Text style={styles.resTotalLbl}>مبلغ کل پرداختی:</Text>
-                  </View>
+                <View style={{ flex: 1 }}>
+                  <Field label="به عیار" value={toKarat} onChangeText={setToKarat} placeholder="750" />
                 </View>
               </View>
-            )}
-
-            {/* فرم فروش */}
-            {calcSubTab === 'sell' && (
-              <View style={styles.calcBox}>
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>قیمت تابلوی طلای ۱۸ عیار:</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={gramPrice}
-                    onChangeText={setGramPrice}
-                  />
-                </View>
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>وزن طلای شما (گرم):</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={weight}
-                    onChangeText={setWeight}
-                  />
-                </View>
-
-                <View style={styles.resultCard}>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.rawGold)} تومان</Text>
-                    <Text style={styles.resLbl}>ارزش خام طلا:</Text>
-                  </View>
-                  <View style={[styles.resRow, styles.resTotalRow]}>
-                    <Text style={[styles.resTotalVal, { color: THEME.green }]}>
-                      {fmt(calcResults.totalSell)} تومان
-                    </Text>
-                    <Text style={styles.resTotalLbl}>مبلغ دریافتی شما:</Text>
-                  </View>
-                  <Text style={styles.hintText}>* محاسبه بر مبنای عرف بازار با کسر ۲٪ سود خریدار بدون کسر اجرت.</Text>
-                </View>
-              </View>
-            )}
-
-            {/* فرم تعویض طلا */}
-            {calcSubTab === 'exchange' && (
-              <View style={styles.calcBox}>
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>وزن طلای کهنه شما (گرم):</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={oldWeight}
-                    onChangeText={setOldWeight}
-                  />
-                </View>
-                <View style={styles.inputRow}>
-                  <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                    <Text style={styles.inputLabel}>وزن طلای نو (گرم):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={newWeight}
-                      onChangeText={setNewWeight}
-                    />
-                  </View>
-                  <View style={[styles.inputGroup, { flex: 1, marginLeft: 8 }]}>
-                    <Text style={styles.inputLabel}>اجرت طلای نو (%):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={newWage}
-                      onChangeText={setNewWage}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.resultCard}>
-                  <View style={[styles.resRow, styles.resTotalRow]}>
-                    <Text
-                      style={[
-                        styles.resTotalVal,
-                        { color: calcResults.exchangeDiff >= 0 ? THEME.gold : THEME.green },
-                      ]}
-                    >
-                      {fmt(Math.abs(calcResults.exchangeDiff))} تومان
-                    </Text>
-                    <Text style={styles.resTotalLbl}>
-                      {calcResults.exchangeDiff >= 0 ? 'مبلغی که باید بپردازید:' : 'مبلغی که طلافروش می‌دهد:'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
-
-            {/* فرم حباب‌سنج */}
-            {calcSubTab === 'bubble' && (
-              <View style={styles.calcBox}>
-                <View style={styles.coinSelectRow}>
-                  {(['emami', 'bahar', 'half', 'quarter', 'grami'] as const).map((c) => (
-                    <TouchableOpacity
-                      key={c}
-                      style={[styles.coinChip, selectedCoin === c && styles.coinChipActive]}
-                      onPress={() => setSelectedCoin(c)}
-                    >
-                      <Text style={[styles.coinChipText, selectedCoin === c && styles.coinChipTextActive]}>
-                        {c === 'emami'
-                          ? 'امامی'
-                          : c === 'bahar'
-                          ? 'بهار'
-                          : c === 'half'
-                          ? 'نیم'
-                          : c === 'quarter'
-                          ? 'ربع'
-                          : 'گرمی'}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>قیمت بازار سکه (تومان):</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={coinMarketPrice}
-                    onChangeText={setCoinMarketPrice}
-                  />
-                </View>
-                <View style={styles.inputRow}>
-                  <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                    <Text style={styles.inputLabel}>انس جهانی ($):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={ouncePrice}
-                      onChangeText={setOuncePrice}
-                    />
-                  </View>
-                  <View style={[styles.inputGroup, { flex: 1, marginLeft: 8 }]}>
-                    <Text style={styles.inputLabel}>دلار آزاد (تومان):</Text>
-                    <TextInput
-                      style={styles.input}
-                      keyboardType="numeric"
-                      value={dollarPrice}
-                      onChangeText={setDollarPrice}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.resultCard}>
-                  <View style={styles.resRow}>
-                    <Text style={styles.resVal}>{fmt(calcResults.intrinsicValue)} تومان</Text>
-                    <Text style={styles.resLbl}>ارزش ذاتی طلا:</Text>
-                  </View>
-                  <View style={styles.resRow}>
-                    <Text
-                      style={[
-                        styles.resVal,
-                        { color: calcResults.bubbleAmount >= 0 ? THEME.red : THEME.green },
-                      ]}
-                    >
-                      {fmt(calcResults.bubbleAmount)} تومان
-                    </Text>
-                    <Text style={styles.resLbl}>میزان حباب:</Text>
-                  </View>
-                  <View style={[styles.resRow, styles.resTotalRow]}>
-                    <Text
-                      style={[
-                        styles.resTotalVal,
-                        { color: calcResults.bubblePercent > 15 ? THEME.red : THEME.gold },
-                      ]}
-                    >
-                      {calcResults.bubblePercent.toFixed(1)}%
-                    </Text>
-                    <Text style={styles.resTotalLbl}>درصد حباب از کل قیمت:</Text>
-                  </View>
-                </View>
-              </View>
-            )}
-          </ScrollView>
+              <ResultRow
+                label={`قیمت با عیار ${toKarat || 'مقصد'}`}
+                value={`${fmt(convertKaratPrice(toNumber(karatPrice), toNumber(fromKarat), toNumber(toKarat)))} تومان`}
+                gold
+              />
+            </Card>
+          </View>
         )}
 
-        {activeTab === 'analysis' && (
-          <ScrollView style={styles.container}>
-            <View style={styles.calcBox}>
-              <Text style={styles.analysisTitle}>شاخص ریسک و حباب سکه</Text>
-              <View style={styles.gaugeContainer}>
-                <View
-                  style={[
-                    styles.gaugeBar,
-                    {
-                      width: `${Math.min(Math.max(calcResults.bubblePercent * 2, 5), 100)}%`,
-                      backgroundColor: calcResults.bubblePercent > 20 ? THEME.red : THEME.green,
-                    },
-                  ]}
+        {/* TAB 4: SCENARIO SIMULATOR */}
+        {tab === 'scenario' && (
+          <View>
+            <Card>
+              <Title title="شبیه‌ساز قیمت در سناریوهای مختلف" sub="آینده‌نگاری طلا و انواع سکه" icon={Activity} />
+              <Field
+                label="انس طلا در سناریوی فرضی"
+                value={forecastOunce}
+                onChangeText={setForecastOunce}
+                suffix="دلار"
+              />
+              <Field
+                label="نرخ دلار در سناریوی فرضی"
+                value={forecastDollar}
+                onChangeText={setForecastDollar}
+                suffix="تومان"
+              />
+            </Card>
+
+            <Card style={styles.resultCard}>
+              <Title title="پیش‌بینی ارزش ذاتی مسکوکات" sub="بدون احتساب حباب روانی" />
+              <ResultRow
+                label="هر گرم طلای ۱۸ عیار فرضی"
+                value={`${fmt(scenario.gram18Price)} تومان`}
+                gold
+              />
+              <View style={styles.hr} />
+              {(Object.keys(COINS) as CoinKey[]).map((k) => (
+                <ResultRow
+                  key={k}
+                  label={COINS[k].label}
+                  value={`${fmt(scenario.coinPrices[k])} تومان`}
                 />
-              </View>
-              <Text style={styles.gaugeStatus}>
-                {calcResults.bubblePercent > 25
-                  ? 'منطقه خطر (حباب به شدت بالا - ریسک خرید بسیار زیاد)'
-                  : calcResults.bubblePercent > 12
-                  ? 'منطقه تعادل و نوسان عرف بازار'
-                  : 'منطقه امن یا حباب منفی (فرصت خرید مناسب)'}
-              </Text>
-
-              <View style={styles.analysisCard}>
-                <Text style={styles.analysisItem}>
-                  • هرچه حباب سکه بالاتر از ۲۰٪ برود، احتمال افت ناگهانی در اصلاح قیمت دلار یا انس بیشتر است.
-                </Text>
-                <Text style={styles.analysisItem}>
-                  • برای پس‌انداز بلندمدت با کمترین حباب، خرید طلای دست‌دوم یا آب‌شده در اولویت است.
-                </Text>
-              </View>
-            </View>
-          </ScrollView>
+              ))}
+            </Card>
+          </View>
         )}
 
-        {activeTab === 'settings' && (
-          <ScrollView style={styles.container}>
-            <View style={styles.calcBox}>
-              <Text style={styles.settingsHeader}>درباره زَرسَنج</Text>
-              <Text style={styles.settingsText}>
-                نسخه: 1.0.0{'\n'}
-                دستیار هوشمند و جامع محاسبه‌گر تخصصی طلا، سکه، حباب‌سنجی و نرخ‌های زنده بازارهای آزاد و جهانی.
-              </Text>
-              <TouchableOpacity style={styles.btnSecondary} onPress={fetchRates}>
-                <Text style={styles.btnSecondaryText}>بروزرسانی دستی نرخ‌ها</Text>
+        {/* TAB 5: PORTFOLIO */}
+        {tab === 'portfolio' && (
+          <View>
+            <Card>
+              <Title title="ثبت خرید جدید در سبدبان" sub="ثبت طلا یا مسکوکات شخصی" icon={Plus} />
+              <Field label="عنوان دارایی" value={holdingLabel} onChangeText={setHoldingLabel} placeholder="مثلا النگو یا ربع سکه" />
+              <Field label="وزن خریداری‌شده" value={holdingGrams} onChangeText={setHoldingGrams} suffix="گرم" />
+              <Field label="قیمت خرید تمام‌شده هر گرم" value={holdingPrice} onChangeText={setHoldingPrice} suffix="تومان" />
+              <TouchableOpacity style={styles.addButton} onPress={addHolding} activeOpacity={0.8}>
+                <Plus size={18} color="#0B0D12" />
+                <Text style={styles.addButtonText}>افزودن به سبد دارایی</Text>
               </TouchableOpacity>
-            </View>
-          </ScrollView>
-        )}
-      </View>
+            </Card>
 
-      {/* نوار پیمایش پایین (Bottom Navigation Bar) */}
-      <View style={styles.bottomNav}>
-        {(['rates', 'calc', 'analysis', 'settings'] as const).map((tab) => (
-          <TouchableOpacity
-            key={tab}
-            style={styles.navItem}
-            onPress={() => setActiveTab(tab)}
-          >
-            <Text
-              style={[
-                styles.navItemText,
-                activeTab === tab && styles.navItemTextActive,
-              ]}
-            >
-              {tab === 'rates'
-                ? 'تابلو نرخ‌ها'
-                : tab === 'calc'
-                ? 'حسابگر'
-                : tab === 'analysis'
-                ? 'تحلیل حباب'
-                : 'تنظیمات'}
-            </Text>
-            {activeTab === tab && <View style={styles.activeDot} />}
-          </TouchableOpacity>
-        ))}
-      </View>
+            <Card style={styles.resultCard}>
+              <Title title="ارزیابی کلی سبدبان" sub="ارزش روز و بازدهی سرمایه" icon={PieChart} />
+              <ResultRow label="مجموع وزن طلا" value={`${portfolio.totalGrams.toFixed(2)} گرم`} />
+              <ResultRow label="بهای تمام‌شده کل" value={`${fmt(portfolio.totalCost)} تومان`} />
+              <ResultRow label="ارزش فعلی سبد به نرخ روز" value={`${fmt(portfolio.currentValue)} تومان`} gold />
+              <ResultRow
+                label="سود / زیان کل"
+                value={`${fmt(Math.abs(portfolio.profitLoss))} تومان (${portfolio.profitPercent.toFixed(1)}٪)`}
+                color={portfolio.profitLoss >= 0 ? C.green : C.red}
+              />
+            </Card>
+
+            {holdings.length > 0 && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={styles.sectionHeaderTitle}>لیست دارایی‌های ثبت‌شده</Text>
+                {holdings.map((h) => {
+                  const curr = h.grams * toNumber(gramPrice);
+                  const cost = h.grams * h.buyPrice;
+                  const pl = curr - cost;
+                  return (
+                    <Card key={h.id} style={styles.holdingItemCard}>
+                      <View style={styles.holdingItemHeader}>
+                        <Text style={styles.holdingItemTitle}>{h.label}</Text>
+                        <TouchableOpacity onPress={() => deleteHolding(h.id)}>
+                          <Trash2 size={16} color={C.red} />
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={styles.holdingItemMeta}>
+                        {h.grams} گرم • خرید: {fmt(h.buyPrice)} ت • تاریخ: {h.date}
+                      </Text>
+                      <View style={styles.holdingItemFooter}>
+                        <Text style={styles.holdingItemVal}>ارزش روز: {fmt(curr)} ت</Text>
+                        <Text style={[styles.holdingItemPL, { color: pl >= 0 ? C.green : C.red }]}>
+                          {pl >= 0 ? '+' : ''}
+                          {fmt(pl)} ت
+                        </Text>
+                      </View>
+                    </Card>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Native Ad Space */}
+        <AdPlaceholder />
+
+        {/* Footer Disclaimer */}
+        <View style={styles.footerWrap}>
+          <Text style={styles.footerText}>
+            اپلیکیشن زرسنج صرفاً ابزار محاسباتی و تحلیلی است و پیشنهاد خرید یا فروش سرمایه‌گذاری محسوب نمی‌شود.
+          </Text>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: THEME.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  safeArea: { flex: 1, backgroundColor: C.bg },
+  container: { flex: 1, backgroundColor: C.bg },
+  scrollContent: { padding: 16, paddingBottom: 32 },
+  topBar: {
+    flexDirection: 'row-reverse',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: THEME.border,
+    borderBottomColor: C.border,
   },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: THEME.gold,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  badgeLive: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.card,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  dotLive: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: THEME.green,
-    marginRight: 6,
-  },
-  badgeText: {
-    color: THEME.textMuted,
-    fontSize: 11,
-  },
-  body: {
-    flex: 1,
-  },
-  container: {
-    flex: 1,
-    padding: 12,
-  },
-  filterRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 12,
-  },
-  filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: THEME.card,
-    marginLeft: 6,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  filterChipActive: {
-    backgroundColor: THEME.gold,
-    borderColor: THEME.gold,
-  },
-  filterChipText: {
-    color: THEME.textMuted,
-    fontSize: 12,
-  },
-  filterChipTextActive: {
-    color: '#000',
-    fontWeight: 'bold',
-  },
-  ratesGrid: {
-    flexDirection: 'column',
-    gap: 8,
-    paddingBottom: 20,
-  },
-  rateCard: {
-    backgroundColor: THEME.card,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  rateCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  rateName: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: THEME.text,
-  },
-  rateUnit: {
-    fontSize: 12,
-    color: THEME.textMuted,
-  },
-  rateCardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  ratePrice: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: THEME.gold,
-  },
-  rateChange: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  subTabBar: {
-    flexDirection: 'row',
-    backgroundColor: THEME.card,
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  subTabItem: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  subTabItemActive: {
-    backgroundColor: THEME.inputBg,
-  },
-  subTabText: {
-    color: THEME.textMuted,
-    fontSize: 13,
-  },
-  subTabTextActive: {
-    color: THEME.gold,
-    fontWeight: 'bold',
-  },
-  calcBox: {
-    backgroundColor: THEME.card,
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: THEME.border,
-    marginBottom: 20,
-  },
-  inputGroup: {
-    marginBottom: 12,
-  },
-  inputRow: {
-    flexDirection: 'row',
-  },
-  inputLabel: {
-    color: THEME.textMuted,
-    fontSize: 13,
-    marginBottom: 6,
-    textAlign: 'right',
-  },
-  input: {
-    backgroundColor: THEME.inputBg,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: THEME.text,
-    fontSize: 15,
-    borderWidth: 1,
-    borderColor: THEME.border,
-    textAlign: 'right',
-  },
-  resultCard: {
-    backgroundColor: THEME.inputBg,
+  brandRow: { flexDirection: 'row-reverse', alignItems: 'center' },
+  logoBadge: {
+    width: 38,
+    height: 38,
     borderRadius: 10,
-    padding: 14,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  resRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-  },
-  resLbl: {
-    color: THEME.textMuted,
-    fontSize: 13,
-  },
-  resVal: {
-    color: THEME.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  resTotalRow: {
-    borderTopWidth: 1,
-    borderTopColor: THEME.border,
-    marginTop: 8,
-    paddingTop: 10,
-  },
-  resTotalLbl: {
-    color: THEME.gold,
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  resTotalVal: {
-    color: THEME.gold,
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  hintText: {
-    color: THEME.textMuted,
-    fontSize: 11,
-    marginTop: 8,
-    textAlign: 'right',
-  },
-  coinSelectRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  coinChip: {
-    flex: 1,
-    paddingVertical: 6,
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: THEME.inputBg,
-    marginHorizontal: 2,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  coinChipActive: {
-    backgroundColor: THEME.gold,
-    borderColor: THEME.gold,
-  },
-  coinChipText: {
-    color: THEME.textMuted,
-    fontSize: 12,
-  },
-  coinChipTextActive: {
-    color: '#000',
-    fontWeight: 'bold',
-  },
-  analysisTitle: {
-    color: THEME.text,
-    fontSize: 16,
-    fontWeight: 'bold',
-    textAlign: 'right',
-    marginBottom: 12,
-  },
-  gaugeContainer: {
-    height: 10,
-    backgroundColor: THEME.inputBg,
-    borderRadius: 5,
-    overflow: 'hidden',
-    marginVertical: 10,
-  },
-  gaugeBar: {
-    height: '100%',
-  },
-  gaugeStatus: {
-    color: THEME.goldLight,
-    fontSize: 13,
-    textAlign: 'right',
-    lineHeight: 20,
-    marginBottom: 16,
-  },
-  analysisCard: {
-    backgroundColor: THEME.inputBg,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  analysisItem: {
-    color: THEME.textMuted,
-    fontSize: 12,
-    lineHeight: 20,
-    textAlign: 'right',
-    marginBottom: 6,
-  },
-  settingsHeader: {
-    color: THEME.gold,
-    fontSize: 18,
-    fontWeight: 'bold',
-    textAlign: 'right',
-    marginBottom: 8,
-  },
-  settingsText: {
-    color: THEME.textMuted,
-    fontSize: 13,
-    lineHeight: 22,
-    textAlign: 'right',
-    marginBottom: 16,
-  },
-  btnSecondary: {
-    backgroundColor: THEME.inputBg,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: THEME.gold,
-  },
-  btnSecondaryText: {
-    color: THEME.gold,
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  bottomNav: {
-    flexDirection: 'row',
-    backgroundColor: THEME.card,
-    borderTopWidth: 1,
-    borderTopColor: THEME.border,
-    paddingVertical: 10,
-  },
-  navItem: {
-    flex: 1,
+    backgroundColor: C.gold,
     alignItems: 'center',
     justifyContent: 'center',
+    marginLeft: 10,
   },
-  navItemText: {
-    color: THEME.textMuted,
-    fontSize: 12,
+  logoBadgeText: { fontSize: 20, fontWeight: 'bold', color: C.bg },
+  brandTitle: { fontSize: 18, fontWeight: 'bold', color: C.text, textAlign: 'right' },
+  brandSubtitle: { fontSize: 11, color: C.muted, textAlign: 'right' },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.border,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
   },
-  navItemTextActive: {
-    color: THEME.gold,
-    fontWeight: 'bold',
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.green, marginRight: 6 },
+  liveText: { fontSize: 11, color: C.gold, fontWeight: '600' },
+  navBar: {
+    flexDirection: 'row-reverse',
+    backgroundColor: C.panel,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
   },
-  activeDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: THEME.gold,
-    marginTop: 4,
+  tabButton: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
   },
-});
+  tabButtonActive: { borderBottomColor: C.gold },
+  tabButtonText: { fontSize: 11, color: C.muted, marginTop: 4, fontWeight: '500' },
+  tabButtonTextActive: { color: C.gold, fontWeight: 'bold' },
+  heroCard: {
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  heroHeader: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  heroSub: { fontSize: 12, color: C.gold, fontWeight: '600' },
+  heroMain: { fontSize: 16, fontWeight: 'bold', color: C.text, textAlign: 'right', marginBottom: 14 },
+  heroMetaRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  heroMetaItem: { alignItems: 'center' },
+  heroMetaLabel: { fontSize: 10, color: C.muted, marginBottom: 2 },
+  heroMetaVal: { fontSize: 12, color: C.text, fontWeight: 'bold' },
+  heroDivider: { width: 1, height: 20, backgroundColor: C.border },
+  card: {
+    backgroundColor: C.panel,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  resultCard: { backgroundColor: C.panel2, borderColor: C.border },
+  titleWrap: { marginBottom: 14 },
+  titleRight: { flexDirection: 'row-reverse', alignItems: 'center' },
+  iconCir
