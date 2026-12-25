@@ -1,4 +1,4 @@
-export const TAPSELL_CONFIG = {
+export const TAPSELL = {
   appKey: 'jmrdasmahgkkbdlkhmmtrpdttmdisbrbfonceathatbgfgjldibrefttisajfknksnaqld',
   zones: {
     standardBanner: '6b2d248d137c877570a5b727',
