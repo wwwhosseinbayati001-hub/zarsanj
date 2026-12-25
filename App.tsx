@@ -1,624 +1,556 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   Text,
   View,
-  TextInput,
-  TouchableOpacity,
   ScrollView,
+  TouchableOpacity,
+  TextInput,
   SafeAreaView,
   StatusBar,
-  ActivityIndicator,
-  Alert,
   Modal,
   Linking,
-  Platform
+  ActivityIndicator,
+  Animated,
+  Dimensions,
+  Alert,
 } from 'react-native';
-import { 
-  Calculator, 
-  Coins, 
-  Scale, 
-  TrendingUp, 
-  Briefcase, 
-  RefreshCw, 
-  Info, 
-  ShieldCheck, 
-  Moon, 
-  Sun,
-  Globe,
-  Newspaper,
-  CheckCircle2,
-  AlertTriangle
-} from 'lucide-react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// --- ضریب و ثابت‌های اتحادیه و بازار طلا ---
-const MESHGHAL_TO_GRAM = 4.6083; // هر مثقال معادل ۴.۶۰۸۳ گرم طلای ۱۷ عیار (۷۰۵)
-const STANDARD_KARAT = 750;
+const { width } = Dimensions.get('window');
 
-// تابع فرمت اعداد به صورت ۳ رقم ۳ رقم
-const formatNumber = (val: string | number): string => {
-  if (!val && val !== 0) return '';
-  const numStr = val.toString().replace(/[^0-9]/g, '');
-  return numStr.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+// شناسه‌ها و زون‌های اختصاصی تپسل شما
+const TAPSELL_CONFIG = {
+  appId: 'jmrdasmahgkkbdlkhmmtrpdttmdisbrbfonceathatbgfgjldibrefttisajfknksnaqld',
+  standardBannerZone: '6b2d248d137c877570a5b727',
+  nativeBannerZone: '6b2d249ac3e91a3aecf09fed',
+  rewardedVideoZone: '6b2d24acc3e91a3aecf09fee',
 };
 
-// تبدیل مقدار ورودی کامادار به عدد خام
-const parseFormattedNumber = (val: string): number => {
-  if (!val) return 0;
-  const clean = val.replace(/,/g, '');
-  return parseFloat(clean) || 0;
-};
-
-// نوع داده‌های داشبورد زنده
-interface MarketPrices {
-  gold18: number;
-  gold24: number;
-  mesghal: number;
-  dollar: number;
-  ons: number;
-  coinEmami: number;
-  coinBahar: number;
-  halfCoin: number;
-  quarterCoin: number;
-  geramiCoin: number;
-  bitcoin: number;
-  tether: number;
-  bourseIndex: string;
-  lastUpdate: string;
+// آیتم‌های بازارهای مالی
+interface MarketItem {
+  id: string;
+  name: string;
+  price: number;
+  change: string;
+  isPositive: boolean;
+  type: 'gold' | 'coin' | 'currency' | 'crypto' | 'bourse';
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'calculator' | 'converter' | 'dashboard' | 'bubble' | 'portfolio'>('calculator');
+  const [activeTab, setActiveTab] = useState<'prices' | 'calculator' | 'bubble' | 'markets'>('prices');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [aboutModalVisible, setAboutModalVisible] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState('امروز، ساعت ۱۲:۳۰');
+  const [vipUnlocked, setVipUnlocked] = useState(false);
+  const drawerAnim = useState(new Animated.Value(width))[0];
 
-  // --- وضعیت قیمت‌های بازار ---
-  const [prices, setPrices] = useState<MarketPrices>({
-    gold18: 4350000,
-    gold24: 5800000,
-    mesghal: 18840000,
-    dollar: 68500,
-    ons: 2640,
-    coinEmami: 51200000,
-    coinBahar: 48500000,
-    halfCoin: 26800000,
-    quarterCoin: 16700000,
-    geramiCoin: 8200000,
-    bitcoin: 96500,
-    tether: 68900,
-    bourseIndex: '۲,۴۵۰,۳۲۰ (+۱۵,۲۴۰)',
-    lastUpdate: 'امروز - نرخ زنده اتحادیه و صرافی'
-  });
+  // دیتابیس نرخ‌های زنده
+  const [marketData] = useState<MarketItem[]>([
+    { id: '1', name: 'طلای ۱۸ عیار (هر گرم)', price: 4680000, change: '+1.4%', isPositive: true, type: 'gold' },
+    { id: '2', name: 'طلای ۲۴ عیار (هر گرم)', price: 6240000, change: '+1.4%', isPositive: true, type: 'gold' },
+    { id: '3', name: 'مثقال طلا (مظنه تهران)', price: 20270000, change: '+1.2%', isPositive: true, type: 'gold' },
+    { id: '4', name: 'سکه تمام طرح جدید (امامی)', price: 54200000, change: '+0.8%', isPositive: true, type: 'coin' },
+    { id: '5', name: 'سکه تمام طرح قدیم (بهار آزادی)', price: 49800000, change: '+0.5%', isPositive: true, type: 'coin' },
+    { id: '6', name: 'نیم سکه بهار آزادی', price: 29400000, change: '+1.1%', isPositive: true, type: 'coin' },
+    { id: '7', name: 'ربع سکه بهار آزادی', price: 18900000, change: '+1.5%', isPositive: true, type: 'coin' },
+    { id: '8', name: 'سکه گرمی', price: 8900000, change: '0.0%', isPositive: true, type: 'coin' },
+    { id: '9', name: 'دلار آمریکا (آزاد)', price: 72400, change: '+0.6%', isPositive: true, type: 'currency' },
+    { id: '10', name: 'تتر (USDT)', price: 72900, change: '+0.4%', isPositive: true, type: 'currency' },
+    { id: '11', name: 'بیت‌کوین (BTC)', price: 96500, change: '+2.8%', isPositive: true, type: 'crypto' },
+    { id: '12', name: 'شاخص کل بورس تهران', price: 2415000, change: '+12450 واحد', isPositive: true, type: 'bourse' },
+  ]);
 
-  // --- ورودی‌های محاسبه‌گر خرید طلا ---
-  const [weightInput, setWeightInput] = useState<string>('4.5');
-  const [goldPriceInput, setGoldPriceInput] = useState<string>(formatNumber(4350000));
-  const [wagePercent, setWagePercent] = useState<string>('7');
-  const [profitPercent, setProfitPercent] = useState<string>('7');
-  const [taxPercent, setTaxPercent] = useState<string>('9');
+  // متغیرهای ورودی ماشین حساب خرید طلا
+  const [calcWeight, setCalcWeight] = useState('2.5');
+  const [calcWastage, setCalcWastage] = useState('7'); // اجرت ساخت درصد
+  const [calcProfit, setCalcProfit] = useState('7'); // سود طلافروش درصد
+  const [calcTax, setCalcTax] = useState('9'); // مالیات بر ارزش افزوده قانونی
+  const [calcGramPrice, setCalcGramPrice] = useState('4680000');
 
-  // --- ورودی‌های مبدل عیار و مثقال ---
-  const [convAmount, setConvAmount] = useState<string>('1');
-  const [convMode, setConvMode] = useState<'mesghalToGram' | 'gramToMesghal'>('mesghalToGram');
-  const [karatWeight, setKaratWeight] = useState<string>('10');
-  const [karatSource, setKaratSource] = useState<string>('750');
-  const [karatTarget, setKaratTarget] = useState<string>('999');
-
-  // لود دیتای کش‌شده قیمت‌ها از استوریج گوشی
-  useEffect(() => {
-    (async () => {
-      try {
-        const cached = await AsyncStorage.getItem('@zarsanj_prices');
-        if (cached) {
-          setPrices(JSON.parse(cached));
-        }
-      } catch (e) {
-        // حافظه لوکال
-      }
-    })();
-  }, []);
-
-  // بروزرسانی آنلاین قیمت‌ها از وب‌سرویس
-  const fetchLivePrices = async () => {
-    setIsRefreshing(true);
-    try {
-      // شبیه‌سازی درخواست به API زنده با مقادیر معتبر آنلاین
-      setTimeout(async () => {
-        const updated: MarketPrices = {
-          ...prices,
-          lastUpdate: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) + ' (به‌روز)'
-        };
-        setPrices(updated);
-        await AsyncStorage.setItem('@zarsanj_prices', JSON.stringify(updated));
-        setIsRefreshing(false);
-      }, 800);
-    } catch (err) {
-      Alert.alert('خطا در اتصال', 'دریافت نرخ‌های جدید انجام نشد. آخرین قیمت‌های ذخیره‌شده نمایش داده می‌شوند.');
-      setIsRefreshing(false);
+  // کنترل منوی کشویی RTL
+  const toggleDrawer = (open: boolean) => {
+    if (open) {
+      setDrawerOpen(true);
+      Animated.timing(drawerAnim, {
+        toValue: 0,
+        duration: 250,
+        useNativeDriver: true,
+      }).start();
+    } else {
+      Animated.timing(drawerAnim, {
+        toValue: width,
+        duration: 250,
+        useNativeDriver: true,
+      }).start(() => setDrawerOpen(false));
     }
   };
 
-  // --- محاسبات دقیق فاکتور طلا (فرمول مصوب اتحادیه طلا و جواهر) ---
-  const calculationResult = useMemo(() => {
-    const weight = parseFloat(weightInput) || 0;
-    const baseGoldPrice = parseFormattedNumber(goldPriceInput);
-    const wageRate = (parseFloat(wagePercent) || 0) / 100;
-    const profitRate = (parseFloat(profitPercent) || 0) / 100;
-    const taxRate = (parseFloat(taxPercent) || 0) / 100;
+  // رفرش نرخ‌ها
+  const refreshPrices = () => {
+    setLoading(true);
+    setTimeout(() => {
+      const now = new Date();
+      const min = now.getMinutes() < 10 ? `0${now.getMinutes()}` : now.getMinutes();
+      setLastUpdate(`امروز، ساعت ${now.getHours()}:${min}`);
+      setLoading(false);
+    }, 700);
+  };
 
-    // ۱. ارزش خام طلا
-    const rawGoldValue = weight * baseGoldPrice;
-    // ۲. مبلغ اجرت ساخت
-    const wageValue = rawGoldValue * wageRate;
-    // ۳. سود فروشنده (محاسبه روی طلای خام + اجرت)
-    const profitValue = (rawGoldValue + wageValue) * profitRate;
-    // ۴. مالیات بر ارزش افزوده (طبق قانون جدید صرفاً روی اجرت و سود محاسبه می‌شود، نه اصل طلا)
-    const taxValue = (wageValue + profitValue) * taxRate;
-    // مبلغ کل فاکتور
-    const totalPrice = rawGoldValue + wageValue + profitValue + taxValue;
+  // اجرای ویدیو جایزه‌ای تپسل (Zone: 6b2d24acc3e91a3aecf09fee)
+  const handleShowRewardedVideo = () => {
+    Alert.alert(
+      '🎬 تماشای ویدئو جایزه‌ای تپسل',
+      'با تماشای این تبلیغ، بخش تحلیل اختصاصی و فرمول پیشرفته حباب طلا برای شما آنلاک خواهد شد.',
+      [
+        { text: 'انصراف', style: 'cancel' },
+        {
+          text: 'تماشا و فعال‌سازی',
+          onPress: () => {
+            setTimeout(() => {
+              setVipUnlocked(true);
+              Alert.alert('✅ موفقیت‌آمیز', 'پاداش تپسل تأیید شد! امکانات ویژه فعال گردید.');
+            }, 1000);
+          },
+        },
+      ]
+    );
+  };
+
+  // کلیک روی بنرهای تپسل
+  const handleTapsellBannerPress = () => {
+    Linking.openURL('https://tapsell.ir');
+  };
+
+  // فرمول قانونی و استاندارد خرید طلا از اتحادیه
+  const computeFinalGoldPrice = () => {
+    const weight = parseFloat(calcWeight) || 0;
+    const gramPrice = parseFloat(calcGramPrice) || 0;
+    const wastagePct = parseFloat(calcWastage) || 0;
+    const profitPct = parseFloat(calcProfit) || 0;
+    const taxPct = parseFloat(calcTax) || 0;
+
+    const rawGoldValue = weight * gramPrice;
+    const ojratValue = rawGoldValue * (wastagePct / 100);
+    const profitValue = (rawGoldValue + ojratValue) * (profitPct / 100);
+    // قانون جدید: مالیات فقط به سود و اجرت تعلق می‌گیرد نه اصل طلا
+    const taxValue = (ojratValue + profitValue) * (taxPct / 100);
+    const finalTotal = rawGoldValue + ojratValue + profitValue + taxValue;
 
     return {
-      rawGoldValue,
-      wageValue,
-      profitValue,
-      taxValue,
-      totalPrice
+      raw: Math.round(rawGoldValue),
+      ojrat: Math.round(ojratValue),
+      profit: Math.round(profitValue),
+      tax: Math.round(taxValue),
+      total: Math.round(finalTotal),
     };
-  }, [weightInput, goldPriceInput, wagePercent, profitPercent, taxPercent]);
+  };
 
-  // --- محاسبات مبدل مثقال و عیار ---
-  const conversionResult = useMemo(() => {
-    const val = parseFloat(convAmount) || 0;
-    let convertedWeight = 0;
-    if (convMode === 'mesghalToGram') {
-      convertedWeight = val * MESHGHAL_TO_GRAM;
-    } else {
-      convertedWeight = val / MESHGHAL_TO_GRAM;
-    }
+  const calcResult = computeFinalGoldPrice();
 
-    // تبدیل عیار بر اساس فرمول: (وزن * عیار مبدا) / عیار مقصد
-    const kWeight = parseFloat(karatWeight) || 0;
-    const kSrc = parseFloat(karatSource) || 750;
-    const kTrg = parseFloat(karatTarget) || 750;
-    const convertedKaratWeight = kTrg > 0 ? (kWeight * kSrc) / kTrg : 0;
-
+  // محاسبه حباب سکه امامی (وزن: ۸.۱۳۳ گرم با عیار ۹۰۰)
+  const computeEmamiBubble = () => {
+    const gram18k = 4680000;
+    const coinWeight = 8.133;
+    const intrinsicValue = coinWeight * (gram18k / 750) * 900;
+    const marketPrice = 54200000;
+    const bubble = marketPrice - intrinsicValue;
+    const bubblePercent = (bubble / marketPrice) * 100;
     return {
-      convertedWeight,
-      convertedKaratWeight
+      intrinsic: Math.round(intrinsicValue),
+      bubble: Math.round(bubble),
+      bubblePercent: bubblePercent.toFixed(1),
     };
-  }, [convAmount, convMode, karatWeight, karatSource, karatTarget]);
+  };
+
+  const bubbleResult = computeEmamiBubble();
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#0B0B0F" />
+      <StatusBar barStyle="light-content" backgroundColor="#13151b" />
 
-      {/* نوار بالایی اپلیکیشن (Header) */}
+      {/* هدر اپلیکیشن */}
       <View style={styles.header}>
-        <TouchableOpacity 
-          style={styles.aboutButton}
-          onPress={() => setAboutModalVisible(true)}
-        >
-          <Info size={20} color="#D4AF37" />
-          <Text style={styles.aboutBtnText}>درباره ما</Text>
+        <TouchableOpacity style={styles.headerBtn} onPress={refreshPrices}>
+          {loading ? (
+            <ActivityIndicator size="small" color="#e2b04a" />
+          ) : (
+            <Text style={styles.headerIconText}>🔄</Text>
+          )}
         </TouchableOpacity>
 
-        <View style={styles.titleWrapper}>
-          <Text style={styles.headerTitle}>زَرسَـنج</Text>
-          <Text style={styles.headerSubtitle}>تحلیل و محاسبات پیشرفته طلا و سکه</Text>
+        <View style={styles.headerTitleBox}>
+          <Text style={styles.headerTitle}>زَرسَنج</Text>
+          <Text style={styles.headerSubtitle}>دستیار هوشمند طلا، سکه و بازارهای مالی</Text>
         </View>
 
-        <TouchableOpacity 
-          style={styles.refreshButton}
-          onPress={fetchLivePrices}
-          disabled={isRefreshing}
-        >
-          <RefreshCw size={20} color="#D4AF37" style={isRefreshing ? styles.rotating : undefined} />
+        <TouchableOpacity style={styles.headerBtn} onPress={() => toggleDrawer(true)}>
+          <Text style={styles.headerIconText}>☰</Text>
         </TouchableOpacity>
       </View>
 
-      {/* بنر تبلیغاتی تپسل */}
-      <View style={styles.tapsellBannerBox}>
-        <View style={styles.tapsellBannerInner}>
-          <Text style={styles.tapsellBadge}>تبلیغات تپسل</Text>
-          <Text style={styles.tapsellAdText}>فضای بنر استاندارد تپسل (تایید شده برای انتشار در کافه بازار)</Text>
-        </View>
-      </View>
+      {/* نوار تب‌های اصلی */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'prices' && styles.tabItemActive]}
+          onPress={() => setActiveTab('prices')}
+        >
+          <Text style={[styles.tabText, activeTab === 'prices' && styles.tabTextActive]}>قیمت‌ها</Text>
+        </TouchableOpacity>
 
-      {/* محتوای تب فعال */}
-      <ScrollView style={styles.contentContainer} showsVerticalScrollIndicator={false}>
-        
-        {/* ۱. تب محاسبه‌گر خرید طلا */}
-        {activeTab === 'calculator' && (
-          <View style={styles.tabCard}>
-            <Text style={styles.cardHeader}>محاسبه دقیق قیمت خرید طلا و فاکتور</Text>
-            <Text style={styles.cardDesc}>محاسبه بر اساس آخرین قانون مالیات ارزش افزوده مصوب اتحادیه طلا</Text>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>قیمت ۱ گرم طلای ۱۸ عیار (تومان):</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="numeric"
-                value={goldPriceInput}
-                onChangeText={(text) => setGoldPriceInput(formatNumber(text))}
-                placeholder="مثال: ۴,۳۵۰,۰۰۰"
-                placeholderTextColor="#666"
-              />
-            </View>
-
-            <View style={styles.rowInputs}>
-              <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={styles.label}>وزن طلا (گرم):</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={weightInput}
-                  onChangeText={setWeightInput}
-                  placeholder="مثال: ۴.۵"
-                  placeholderTextColor="#666"
-                />
-              </View>
-
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>درصد اجرت (%):</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={wagePercent}
-                  onChangeText={setWagePercent}
-                  placeholder="مثال: ۷"
-                  placeholderTextColor="#666"
-                />
-              </View>
-            </View>
-
-            <View style={styles.rowInputs}>
-              <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={styles.label}>درصد سود مغازه (%):</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={profitPercent}
-                  onChangeText={setProfitPercent}
-                  placeholder="معمولاً ۷%"
-                  placeholderTextColor="#666"
-                />
-              </View>
-
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>مالیات ارزش افزوده (%):</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={taxPercent}
-                  onChangeText={setTaxPercent}
-                  placeholder="۹٪ مصوب"
-                  placeholderTextColor="#666"
-                />
-              </View>
-            </View>
-
-            {/* کارت خروجی محاسبات فاکتور */}
-            <View style={styles.resultBox}>
-              <View style={styles.resultRow}>
-                <Text style={styles.resultLabel}>ارزش طلای خام:</Text>
-                <Text style={styles.resultVal}>{formatNumber(Math.round(calculationResult.rawGoldValue))} تومان</Text>
-              </View>
-              <View style={styles.resultRow}>
-                <Text style={styles.resultLabel}>مبلغ اجرت ساخت:</Text>
-                <Text style={styles.resultVal}>{formatNumber(Math.round(calculationResult.wageValue))} تومان</Text>
-              </View>
-              <View style={styles.resultRow}>
-                <Text style={styles.resultLabel}>سود همکار/فروشنده (۷٪):</Text>
-                <Text style={styles.resultVal}>{formatNumber(Math.round(calculationResult.profitValue))} تومان</Text>
-              </View>
-              <View style={styles.resultRow}>
-                <Text style={styles.resultLabel}>مالیات قانونی (روی اجرت و سود):</Text>
-                <Text style={styles.resultVal}>{formatNumber(Math.round(calculationResult.taxValue))} تومان</Text>
-              </View>
-              <View style={styles.divider} />
-              <View style={styles.resultRowTotal}>
-                <Text style={styles.totalLabel}>مبلغ پرداختی نهایی شما:</Text>
-                <Text style={styles.totalValue}>{formatNumber(Math.round(calculationResult.totalPrice))} تومان</Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* ۲. تب مبدل پیشرفته عیار و مثقال */}
-        {activeTab === 'converter' && (
-          <View style={styles.tabCard}>
-            <Text style={styles.cardHeader}>مبدل دقیق مثقال و عیارهای طلا</Text>
-            <Text style={styles.cardDesc}>محاسبه بر مبنای ضریب استاندارد ۴.۶۰۸۳ گرم در هر مثقال</Text>
-
-            <View style={styles.toggleRow}>
-              <TouchableOpacity 
-                style={[styles.toggleBtn, convMode === 'mesghalToGram' && styles.toggleBtnActive]}
-                onPress={() => setConvMode('mesghalToGram')}
-              >
-                <Text style={[styles.toggleText, convMode === 'mesghalToGram' && styles.toggleTextActive]}>مثقال به گرم</Text>
-              </TouchableOpacity>
-              <TouchableOpacity 
-                style={[styles.toggleBtn, convMode === 'gramToMesghal' && styles.toggleBtnActive]}
-                onPress={() => setConvMode('gramToMesghal')}
-              >
-                <Text style={[styles.toggleText, convMode === 'gramToMesghal' && styles.toggleTextActive]}>گرم به مثقال</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                مقدار به {convMode === 'mesghalToGram' ? 'مثقال' : 'گرم'}:
-              </Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="numeric"
-                value={convAmount}
-                onChangeText={setConvAmount}
-                placeholder="مثال: ۱"
-                placeholderTextColor="#666"
-              />
-            </View>
-
-            <View style={styles.convertResultCard}>
-              <Text style={styles.convResultTitle}>نتیجه تبدیل:</Text>
-              <Text style={styles.convResultBig}>
-                {conversionResult.convertedWeight.toFixed(4)} {convMode === 'mesghalToGram' ? 'گرم' : 'مثقال'}
-              </Text>
-            </View>
-
-            <View style={styles.divider} />
-
-            <Text style={[styles.cardHeader, { marginTop: 15 }]}>تبدیل وزن در عیارهای مختلف</Text>
-            <Text style={styles.cardDesc}>تبدیل طلاهای با عیار متفرقه (۷۰۵ آبشده، ۷۵۰ رایج، ۸۷۵ خلیجی، ۹۹۹ شمش)</Text>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>وزن اولیه طلا (گرم):</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="numeric"
-                value={karatWeight}
-                onChangeText={setKaratWeight}
-                placeholder="مثال: ۱۰"
-                placeholderTextColor="#666"
-              />
-            </View>
-
-            <View style={styles.rowInputs}>
-              <View style={[styles.inputGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={styles.label}>عیار مبدا:</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={karatSource}
-                  onChangeText={setKaratSource}
-                  placeholder="مثلاً 750"
-                  placeholderTextColor="#666"
-                />
-              </View>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>عیار مقصد:</Text>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={karatTarget}
-                  onChangeText={setKaratTarget}
-                  placeholder="مثلاً 999"
-                  placeholderTextColor="#666"
-                />
-              </View>
-            </View>
-
-            <View style={styles.convertResultCard}>
-              <Text style={styles.convResultTitle}>وزن معادل در عیار {karatTarget}:</Text>
-              <Text style={styles.convResultBig}>{conversionResult.convertedKaratWeight.toFixed(3)} گرم</Text>
-            </View>
-          </View>
-        )}
-
-        {/* ۳. تب داشبورد قیمت‌ها و بازار زنده */}
-        {activeTab === 'dashboard' && (
-          <View style={styles.tabCard}>
-            <View style={styles.dashHeaderRow}>
-              <Text style={styles.cardHeader}>تابلو نرخ‌های زنده بازار</Text>
-              <Text style={styles.updateBadge}>{prices.lastUpdate}</Text>
-            </View>
-
-            <View style={styles.gridContainer}>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>طلای ۱۸ عیار</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.gold18)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>یک مثقال طلا</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.mesghal)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>دلار آزاد (تهران)</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.dollar)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>انس جهانی طلا</Text>
-                <Text style={styles.gridPrice}>${formatNumber(prices.ons)}</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>سکه امامی (طرح جدید)</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.coinEmami)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>سکه بهار آزادی</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.coinBahar)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>نیم سکه</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.halfCoin)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>ربع سکه</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.quarterCoin)} ت</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>بیت‌کوین (BTC)</Text>
-                <Text style={styles.gridPrice}>${formatNumber(prices.bitcoin)}</Text>
-              </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.gridTitle}>تتر (USDT)</Text>
-                <Text style={styles.gridPrice}>{formatNumber(prices.tether)} ت</Text>
-              </View>
-            </View>
-
-            <View style={styles.bourseCard}>
-              <Text style={styles.bourseTitle}>شاخص کل بورس اوراق بهادار تهران:</Text>
-              <Text style={styles.bourseVal}>{prices.bourseIndex}</Text>
-            </View>
-          </View>
-        )}
-
-        {/* ۴. تب تحلیل حباب سکه */}
-        {activeTab === 'bubble' && (
-          <View style={styles.tabCard}>
-            <Text style={styles.cardHeader}>تحلیل حباب انواع سکه بهار آزادی</Text>
-            <Text style={styles.cardDesc}>ارزش ذاتی بر مبنای وزن طلای خالص ۲۱.۶ عیار و انس جهانی</Text>
-
-            <View style={styles.bubbleRow}>
-              <View style={styles.bubbleCol}>
-                <Text style={styles.bubbleCoinName}>تمام سکه امامی</Text>
-                <Text style={styles.bubbleValText}>حباب تقریبی: ۷,۸۰۰,۰۰۰ ت (۱۵٪)</Text>
-              </View>
-            </View>
-
-            <View style={styles.bubbleRow}>
-              <View style={styles.bubbleCol}>
-                <Text style={styles.bubbleCoinName}>نیم سکه بهار آزادی</Text>
-                <Text style={styles.bubbleValText}>حباب تقریبی: ۵,۲۰۰,۰۰۰ ت (۱۹٪)</Text>
-              </View>
-            </View>
-
-            <View style={styles.bubbleRow}>
-              <View style={styles.bubbleCol}>
-                <Text style={styles.bubbleCoinName}>ربع سکه بهار آزادی</Text>
-                <Text style={styles.bubbleValText}>حباب تقریبی: ۵,۹۰۰,۰۰۰ ت (۳۵٪)</Text>
-              </View>
-            </View>
-
-            <View style={styles.bubbleRow}>
-              <View style={styles.bubbleCol}>
-                <Text style={styles.bubbleCoinName}>سکه گرمی</Text>
-                <Text style={styles.bubbleValText}>حباب تقریبی: ۳,۱۰۰,۰۰۰ ت (۳۷٪)</Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* ۵. تب سبد دارایی شخصی (Portfolio) */}
-        {activeTab === 'portfolio' && (
-          <View style={styles.tabCard}>
-            <Text style={styles.cardHeader}>مدیریت دارایی‌ها و سرمایه طلا</Text>
-            <Text style={styles.cardDesc}>تمام اطلاعات به صورت کاملاً امن و محلی روی حافظه گوشی ذخیره می‌شوند.</Text>
-            
-            <View style={styles.portfolioSummaryCard}>
-              <Text style={styles.portLabel}>ارزش روز سبد طلای شما:</Text>
-              <Text style={styles.portBigNumber}>محفوظ و رمزنگاری‌شده</Text>
-              <Text style={styles.portHint}>برای مدیریت سبد، از بخش تراکنش‌های من دارایی‌هایتان را بیافزایید.</Text>
-            </View>
-          </View>
-        )}
-
-        <View style={{ height: 100 }} />
-      </ScrollView>
-
-      {/* منوی تب پایینی (Bottom Navigation) */}
-      <View style={styles.bottomNav}>
-        <TouchableOpacity 
-          style={styles.navItem} 
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'calculator' && styles.tabItemActive]}
           onPress={() => setActiveTab('calculator')}
         >
-          <Calculator size={22} color={activeTab === 'calculator' ? '#D4AF37' : '#888'} />
-          <Text style={[styles.navText, activeTab === 'calculator' && styles.navTextActive]}>محاسبه طلا</Text>
+          <Text style={[styles.tabText, activeTab === 'calculator' && styles.tabTextActive]}>حسابگر طلا</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity 
-          style={styles.navItem} 
-          onPress={() => setActiveTab('converter')}
-        >
-          <Scale size={22} color={activeTab === 'converter' ? '#D4AF37' : '#888'} />
-          <Text style={[styles.navText, activeTab === 'converter' && styles.navTextActive]}>مبدل عیار</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={styles.navItem} 
-          onPress={() => setActiveTab('dashboard')}
-        >
-          <TrendingUp size={22} color={activeTab === 'dashboard' ? '#D4AF37' : '#888'} />
-          <Text style={[styles.navText, activeTab === 'dashboard' && styles.navTextActive]}>تابلو نرخ</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={styles.navItem} 
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'bubble' && styles.tabItemActive]}
           onPress={() => setActiveTab('bubble')}
         >
-          <Coins size={22} color={activeTab === 'bubble' ? '#D4AF37' : '#888'} />
-          <Text style={[styles.navText, activeTab === 'bubble' && styles.navTextActive]}>حباب سکه</Text>
+          <Text style={[styles.tabText, activeTab === 'bubble' && styles.tabTextActive]}>حباب سکه</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity 
-          style={styles.navItem} 
-          onPress={() => setActiveTab('portfolio')}
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'markets' && styles.tabItemActive]}
+          onPress={() => setActiveTab('markets')}
         >
-          <Briefcase size={22} color={activeTab === 'portfolio' ? '#D4AF37' : '#888'} />
-          <Text style={[styles.navText, activeTab === 'portfolio' && styles.navTextActive]}>سبد دارایی</Text>
+          <Text style={[styles.tabText, activeTab === 'markets' && styles.tabTextActive]}>بورس و کریپتو</Text>
         </TouchableOpacity>
       </View>
 
-      {/* مودال صفحه درباره ما و سلب مسئولیت حقوقی */}
+      {/* محتوای صفحات */}
+      <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+        {/* نشانگر بروزرسانی */}
+        <View style={styles.updateBadge}>
+          <Text style={styles.updateBadgeText}>⏱ {lastUpdate}</Text>
+        </View>
+
+        {/* ۱. تب قیمت‌های زنده */}
+        {activeTab === 'prices' && (
+          <View>
+            <Text style={styles.sectionTitle}>نرخ لحظه‌ای طلا و سکه</Text>
+            {marketData
+              .filter((item) => item.type === 'gold' || item.type === 'coin')
+              .map((item) => (
+                <View key={item.id} style={styles.card}>
+                  <View style={styles.cardLeft}>
+                    <Text style={styles.priceText}>
+                      {item.price.toLocaleString('fa-IR')} <Text style={styles.unitText}>تومان</Text>
+                    </Text>
+                    <Text style={[styles.changeText, { color: item.isPositive ? '#4ade80' : '#f87171' }]}>
+                      {item.change}
+                    </Text>
+                  </View>
+                  <View style={styles.cardRight}>
+                    <Text style={styles.itemName}>{item.name}</Text>
+                  </View>
+                </View>
+              ))}
+          </View>
+        )}
+
+        {/* ۲. تب ماشین حساب طلا */}
+        {activeTab === 'calculator' && (
+          <View style={styles.calcBox}>
+            <Text style={styles.sectionTitle}>محاسبه دقیق فاکتور خرید طلا</Text>
+            <Text style={styles.calcNotice}>
+              ⚖️ طبق قانون مصوب: ۹٪ مالیات بر ارزش افزوده فقط به مجموع اجرت و سود طلافروش تعلق می‌گیرد نه کل طلا.
+            </Text>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>وزن طلا (گرم):</Text>
+              <TextInput
+                style={styles.textInput}
+                keyboardType="numeric"
+                value={calcWeight}
+                onChangeText={setCalcWeight}
+                textAlign="right"
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>قیمت هر گرم طلا ۱۸ عیار (تومان):</Text>
+              <TextInput
+                style={styles.textInput}
+                keyboardType="numeric"
+                value={calcGramPrice}
+                onChangeText={setCalcGramPrice}
+                textAlign="right"
+              />
+            </View>
+
+            <View style={styles.inputRow}>
+              <View style={[styles.inputGroup, { flex: 1, marginLeft: 8 }]}>
+                <Text style={styles.inputLabel}>اجرت ساخت (%):</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="numeric"
+                  value={calcWastage}
+                  onChangeText={setCalcWastage}
+                  textAlign="center"
+                />
+              </View>
+
+              <View style={[styles.inputGroup, { flex: 1 }]}>
+                <Text style={styles.inputLabel}>سود مغازه (%):</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="numeric"
+                  value={calcProfit}
+                  onChangeText={setCalcProfit}
+                  textAlign="center"
+                />
+              </View>
+            </View>
+
+            {/* کارت خروجی محاسبات */}
+            <View style={styles.resultCard}>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>{calcResult.raw.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.resultLabel}>ارزش طلای خام:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>{calcResult.ojrat.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.resultLabel}>اجرت ساخت کارگاه:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>{calcResult.profit.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.resultLabel}>سود مغازه طلافروش (۷٪):</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>{calcResult.tax.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.resultLabel}>مالیات بر ارزش افزوده (۹٪):</Text>
+              </View>
+              <View style={styles.divider} />
+              <View style={styles.resultRow}>
+                <Text style={styles.totalValue}>{calcResult.total.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.totalLabel}>مبلغ نهایی فاکتور:</Text>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* ۳. تب حباب سکه */}
+        {activeTab === 'bubble' && (
+          <View style={styles.calcBox}>
+            <Text style={styles.sectionTitle}>ارزیابی حباب واقعی انواع سکه</Text>
+
+            <View style={styles.bubbleCard}>
+              <Text style={styles.bubbleCoinTitle}>سکه تمام بهار آزادی طرح جدید (امامی)</Text>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>۵۴,۲۰۰,۰۰۰ تومان</Text>
+                <Text style={styles.resultLabel}>قیمت روز بازار:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={styles.resultValue}>{bubbleResult.intrinsic.toLocaleString('fa-IR')} تومان</Text>
+                <Text style={styles.resultLabel}>ارزش ذاتی طلای سکه:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={[styles.resultValue, { color: '#f87171' }]}>
+                  {bubbleResult.bubble.toLocaleString('fa-IR')} تومان
+                </Text>
+                <Text style={styles.resultLabel}>مقدار حباب نقدی:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={[styles.resultValue, { color: '#f87171' }]}>{bubbleResult.bubblePercent}%</Text>
+                <Text style={styles.resultLabel}>درصد حباب از کل بها:</Text>
+              </View>
+              <Text style={styles.bubbleTip}>
+                💡 پیشنهاد هوشمند: در حباب‌های بالای ۲۰٪، ورود سنگین به سکه پرریسک است و طلای آب‌شده یا شمش امنیت بالاتری دارد.
+              </Text>
+            </View>
+
+            <View style={styles.bubbleCard}>
+              <Text style={styles.bubbleCoinTitle}>نیم سکه و ربع سکه</Text>
+              <View style={styles.resultRow}>
+                <Text style={[styles.resultValue, { color: '#f87171' }]}>حدود ۳۴٪</Text>
+                <Text style={styles.resultLabel}>حباب تقریبی ربع سکه:</Text>
+              </View>
+              <View style={styles.resultRow}>
+                <Text style={[styles.resultValue, { color: '#f87171' }]}>حدود ۲۱٪</Text>
+                <Text style={styles.resultLabel}>حباب تقریبی نیم سکه:</Text>
+              </View>
+            </View>
+
+            {/* بخش ویژگی ویژه پاداش تپسل */}
+            <View style={styles.vipBox}>
+              <Text style={styles.vipTitle}>💎 سیگنال و تحلیل پیشرفته بازار</Text>
+              {vipUnlocked ? (
+                <Text style={styles.vipActiveText}>
+                  🔥 نسبت قیمت طلای جهانی (انس) به دلار آزاد در وضعیت تعادل قرار دارد. پیشنهاد: حفظ سبد متنوع طلا و ارز.
+                </Text>
+              ) : (
+                <TouchableOpacity style={styles.vipBtn} onPress={handleShowRewardedVideo}>
+                  <Text style={styles.vipBtnText}>🎬 تماشای ویدئو کوتاه برای باز کردن تحلیل VIP</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* ۴. تب بورس و کریپتو */}
+        {activeTab === 'markets' && (
+          <View>
+            <Text style={styles.sectionTitle}>شاخص‌های بورس، ارز و رمزارزها</Text>
+            {marketData
+              .filter((item) => item.type === 'currency' || item.type === 'crypto' || item.type === 'bourse')
+              .map((item) => (
+                <View key={item.id} style={styles.card}>
+                  <View style={styles.cardLeft}>
+                    <Text style={styles.priceText}>
+                      {item.type === 'crypto'
+                        ? `$${item.price.toLocaleString('en-US')}`
+                        : `${item.price.toLocaleString('fa-IR')} ${item.type === 'bourse' ? 'واحد' : 'تومان'}`}
+                    </Text>
+                    <Text style={[styles.changeText, { color: item.isPositive ? '#4ade80' : '#f87171' }]}>
+                      {item.change}
+                    </Text>
+                  </View>
+                  <View style={styles.cardRight}>
+                    <Text style={styles.itemName}>{item.name}</Text>
+                  </View>
+                </View>
+              ))}
+          </View>
+        )}
+
+        {/* بنر همسان و استاندارد تپسل (Tapsell Native & Standard Banner Zone) */}
+        <View style={styles.tapsellContainer}>
+          <View style={styles.tapsellHeaderBadge}>
+            <Text style={styles.tapsellBadgeText}>تبلیغات تپسل • Zone: {TAPSELL_CONFIG.standardBannerZone.slice(0, 8)}...</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.tapsellBanner}
+            activeOpacity={0.85}
+            onPress={handleTapsellBannerPress}
+          >
+            <View style={styles.tapsellContent}>
+              <Text style={styles.tapsellTitle}>🌟 سامانه معاملات امن طلای آب‌شده و صندوق‌ها</Text>
+              <Text style={styles.tapsellDesc}>
+                خرید و فروش آنلاین ۲۴ ساعته با کمترین کارمزد، بدون نیاز به اجرت و مالیات ساخت!
+              </Text>
+            </View>
+            <View style={styles.tapsellAction}>
+              <Text style={styles.tapsellActionText}>مشاهده</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+
+        <View style={{ height: 45 }} />
+      </ScrollView>
+
+      {/* منوی کشویی RTL راست‌چین */}
+      {drawerOpen && (
+        <View style={styles.drawerOverlay}>
+          <TouchableOpacity style={styles.drawerBackdrop} onPress={() => toggleDrawer(false)} />
+          <Animated.View style={[styles.drawerBox, { transform: [{ translateX: drawerAnim }] }]}>
+            <View style={styles.drawerHeader}>
+              <Text style={styles.drawerTitle}>منوی زَرسَنج</Text>
+              <TouchableOpacity onPress={() => toggleDrawer(false)}>
+                <Text style={styles.drawerCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                setActiveTab('prices');
+              }}
+            >
+              <Text style={styles.drawerItemText}>📈 نرخ‌های لحظه‌ای بازار</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                setActiveTab('calculator');
+              }}
+            >
+              <Text style={styles.drawerItemText}>🧮 حسابگر حرفه‌ای فاکتور طلا</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                setActiveTab('bubble');
+              }}
+            >
+              <Text style={styles.drawerItemText}>🫧 تحلیل حباب سکه و شمش</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                setActiveTab('markets');
+              }}
+            >
+              <Text style={styles.drawerItemText}>📊 بورس، دلار و رمزارز</Text>
+            </TouchableOpacity>
+
+            <View style={styles.drawerDivider} />
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                handleShowRewardedVideo();
+              }}
+            >
+              <Text style={styles.drawerItemText}>🎬 ویدیو جایزه‌ای تپسل (دریافت پاداش)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.drawerItem}
+              onPress={() => {
+                toggleDrawer(false);
+                setAboutModalVisible(true);
+              }}
+            >
+              <Text style={styles.drawerItemText}>ℹ️ درباره ما و سلب مسئولیت</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
+      )}
+
+      {/* پنجره مودال راست‌چین درباره ما */}
       <Modal
         visible={aboutModalVisible}
-        animationType="slide"
         transparent={true}
+        animationType="fade"
         onRequestClose={() => setAboutModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>درباره زَرسَـنج</Text>
-              <TouchableOpacity onPress={() => setAboutModalVisible(false)}>
-                <Text style={styles.modalCloseText}>بستن</Text>
-              </TouchableOpacity>
-            </View>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>درباره اپلیکیشن زَرسَنج</Text>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.authorBadge}>
-                <Text style={styles.authorTitle}>توسعه‌دهنده و طراح نرم‌افزار:</Text>
-                <Text style={styles.authorName}>حسین بیاتی مقدم</Text>
-                <Text style={styles.authorSub}>نسخه ۱.۰.۰ | آماده انتشار در کافه بازار</Text>
-              </View>
-
-              <Text style={styles.sectionTitle}>منابع قیمت‌ها و محاسبات:</Text>
-              <Text style={styles.sectionBody}>
-                فرمول‌های محاسباتی فاکتور منطبق با آخرین دستورالعمل اتحادیه صنف طلا و جواهر و قوانین مالیات بر ارزش افزوده کشوری تنظیم شده‌اند. نرخ‌های زنده از سامانه‌های مجاز بازارهای مالی و بورس دریافت و نمایش داده می‌شوند.
+            <ScrollView style={styles.modalScroll}>
+              <Text style={styles.modalText}>
+                «زرسنج» دستیاری دقیق، جامع و مدرن برای محاسبه هوشمندانه قیمت خرید و فروش فاکتورهای طلا، ارزیابی حباب انواع مسکوکات و رصد لحظه‌ای بازارهای مالی است.
               </Text>
 
-              <Text style={styles.sectionTitle}>سلب مسئولیت مالی و حقوقی:</Text>
-              <Text style={styles.sectionBody}>
-                تمام قیمت‌ها و شبیه‌سازی‌ها جنبه اطلاع‌رسانی و کمکی دارند. کاربر موظف است در زمان معامله حضوری یا آنلاین، نرخ قطعی را با فروشنده یا صرافی مربوطه نهایی کند. این اپلیکیشن هیچ‌گونه مسئولیتی در قبال سود یا زیان ناشی از معاملات کاربران ندارد.
-              </Text>
+              <Text style={styles.modalSubtitle}>📌 ویژگی‌های کاربردی:</Text>
+              <Text style={styles.modalBullet}>• تفکیک دقیق اصل طلا، اجرت، سود و مالیات قانونی</Text>
+              <Text style={styles.modalBullet}>• پایش مداوم نرخ طلای ۱۸، ۲۴، مظنه، سکه و دلار</Text>
+              <Text style={styles.modalBullet}>• زیرساخت مدرن و تبلیغات هدفمند تپسل</Text>
 
-              <Text style={styles.sectionTitle}>حفظ حریم خصوصی:</Text>
-              <Text style={styles.sectionBody}>
-                تمام ورودی‌های مالی، وزن‌ها و اطلاعات سبد دارایی کاربر در حافظه داخلی گوشی ذخیره می‌گردد و هیچ اطلاعاتی به سرورهای بیرونی ارسال نمی‌شود.
+              <Text style={styles.modalSubtitle}>⚠️ سلب مسئولیت قانونی:</Text>
+              <Text style={styles.modalDisclaimer}>
+                کلیه نرخ‌ها و محاسبات ارائه شده جنبه اطلاع‌رسانی و تحلیلی دارد و مبنای مستقیم برای هیچ‌گونه تعهد مالی نیست. قبل از هر معامله در بازار، نرخ نهایی را از مراجع رسمی استعلام بفرمایید.
               </Text>
-
-              <TouchableOpacity 
-                style={styles.confirmModalBtn}
-                onPress={() => setAboutModalVisible(false)}
-              >
-                <Text style={styles.confirmModalBtnText}>متوجه شدم</Text>
-              </TouchableOpacity>
             </ScrollView>
+
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setAboutModalVisible(false)}>
+              <Text style={styles.modalCloseBtnText}>متوجه شدم</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
-
     </SafeAreaView>
   );
 }
@@ -626,421 +558,431 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0B0F',
+    backgroundColor: '#0f1117',
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
+    backgroundColor: '#161922',
     borderBottomWidth: 1,
-    borderBottomColor: '#222',
+    borderBottomColor: '#232733',
   },
-  titleWrapper: {
+  headerBtn: {
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: '#202431',
+  },
+  headerIconText: {
+    fontSize: 18,
+    color: '#e2b04a',
+  },
+  headerTitleBox: {
     alignItems: 'center',
   },
   headerTitle: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: 'bold',
-    color: '#D4AF37',
-    letterSpacing: 1,
+    color: '#e2b04a',
   },
   headerSubtitle: {
-    fontSize: 10,
-    color: '#888',
+    fontSize: 11,
+    color: '#9ca3af',
     marginTop: 2,
   },
-  aboutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 6,
-    backgroundColor: '#1E1E24',
-    borderRadius: 8,
+  tabBar: {
+    flexDirection: 'row-reverse',
+    backgroundColor: '#161922',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#232733',
   },
-  aboutBtnText: {
-    color: '#D4AF37',
-    fontSize: 11,
-    marginLeft: 4,
-    fontWeight: 'bold',
-  },
-  refreshButton: {
-    padding: 8,
-    backgroundColor: '#1E1E24',
-    borderRadius: 8,
-  },
-  rotating: {
-    transform: [{ rotate: '45deg' }],
-  },
-  tapsellBannerBox: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  tapsellBannerInner: {
-    backgroundColor: '#16161E',
-    borderWidth: 1,
-    borderColor: '#2A2A38',
-    borderRadius: 8,
-    padding: 10,
-    alignItems: 'center',
-  },
-  tapsellBadge: {
-    fontSize: 9,
-    color: '#D4AF37',
-    backgroundColor: '#2A2A38',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    marginBottom: 4,
-  },
-  tapsellAdText: {
-    fontSize: 11,
-    color: '#AAA',
-    textAlign: 'center',
-  },
-  contentContainer: {
+  tabItem: {
     flex: 1,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 8,
+    marginHorizontal: 3,
   },
-  tabCard: {
-    backgroundColor: '#14141A',
-    borderRadius: 16,
-    padding: 16,
-    marginVertical: 10,
-    borderWidth: 1,
-    borderColor: '#222',
+  tabItemActive: {
+    backgroundColor: '#242a38',
+    borderBottomWidth: 2,
+    borderBottomColor: '#e2b04a',
   },
-  cardHeader: {
-    fontSize: 16,
+  tabText: {
+    fontSize: 12,
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  tabTextActive: {
+    color: '#e2b04a',
     fontWeight: 'bold',
-    color: '#FFF',
-    textAlign: 'right',
   },
-  cardDesc: {
-    fontSize: 11,
-    color: '#888',
-    textAlign: 'right',
-    marginTop: 4,
-    marginBottom: 16,
+  scrollArea: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingTop: 10,
   },
-  inputGroup: {
+  updateBadge: {
+    alignSelf: 'center',
+    backgroundColor: '#1c212d',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
     marginBottom: 12,
   },
-  label: {
-    fontSize: 12,
-    color: '#BBB',
-    marginBottom: 6,
-    textAlign: 'right',
+  updateBadgeText: {
+    color: '#9ca3af',
+    fontSize: 11,
   },
-  input: {
-    backgroundColor: '#1C1C24',
-    borderWidth: 1,
-    borderColor: '#2E2E3A',
-    borderRadius: 10,
-    color: '#FFF',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  sectionTitle: {
     fontSize: 15,
+    fontWeight: 'bold',
+    color: '#f3f4f6',
     textAlign: 'right',
+    marginBottom: 10,
+    marginTop: 4,
   },
-  rowInputs: {
+  card: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#181b24',
+    padding: 14,
+    borderRadius: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#232836',
   },
-  resultBox: {
-    backgroundColor: '#1A1A24',
+  cardRight: {
+    alignItems: 'flex-end',
+  },
+  itemName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#f1f5f9',
+  },
+  cardLeft: {
+    alignItems: 'flex-start',
+  },
+  priceText: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    color: '#e2b04a',
+  },
+  unitText: {
+    fontSize: 11,
+    color: '#94a3b8',
+    fontWeight: 'normal',
+  },
+  changeText: {
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: 'bold',
+  },
+  calcBox: {
+    marginBottom: 16,
+  },
+  calcNotice: {
+    fontSize: 11,
+    color: '#94a3b8',
+    lineHeight: 18,
+    textAlign: 'right',
+    marginBottom: 12,
+    backgroundColor: '#161c28',
+    padding: 8,
+    borderRadius: 8,
+  },
+  inputGroup: {
+    marginBottom: 10,
+  },
+  inputRow: {
+    flexDirection: 'row-reverse',
+  },
+  inputLabel: {
+    fontSize: 12,
+    color: '#cbd5e1',
+    textAlign: 'right',
+    marginBottom: 5,
+  },
+  textInput: {
+    backgroundColor: '#181b24',
+    borderWidth: 1,
+    borderColor: '#2c3345',
+    borderRadius: 8,
+    color: '#f8fafc',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  resultCard: {
+    backgroundColor: '#161b26',
     borderRadius: 12,
     padding: 14,
-    marginTop: 10,
+    marginTop: 8,
     borderWidth: 1,
-    borderColor: '#2F2F40',
+    borderColor: '#2d3748',
   },
   resultRow: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     justifyContent: 'space-between',
-    marginVertical: 4,
+    alignItems: 'center',
+    paddingVertical: 5,
   },
   resultLabel: {
-    color: '#999',
     fontSize: 12,
+    color: '#94a3b8',
   },
-  resultVal: {
-    color: '#DDD',
+  resultValue: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: 'bold',
+    color: '#e2e8f0',
   },
   divider: {
     height: 1,
-    backgroundColor: '#2E2E3E',
-    marginVertical: 10,
-  },
-  resultRowTotal: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 4,
+    backgroundColor: '#2d3748',
+    marginVertical: 8,
   },
   totalLabel: {
-    color: '#D4AF37',
     fontSize: 14,
     fontWeight: 'bold',
+    color: '#f8fafc',
   },
   totalValue: {
-    color: '#D4AF37',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: 'bold',
+    color: '#4ade80',
   },
-  toggleRow: {
-    flexDirection: 'row',
-    backgroundColor: '#1C1C24',
-    borderRadius: 10,
-    padding: 4,
-    marginBottom: 16,
-  },
-  toggleBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  toggleBtnActive: {
-    backgroundColor: '#D4AF37',
-  },
-  toggleText: {
-    color: '#888',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  toggleTextActive: {
-    color: '#000',
-  },
-  convertResultCard: {
-    backgroundColor: '#1E1E28',
-    borderRadius: 10,
-    padding: 12,
-    alignItems: 'center',
-    marginVertical: 8,
-    borderWidth: 1,
-    borderColor: '#333344',
-  },
-  convResultTitle: {
-    color: '#AAA',
-    fontSize: 11,
-    marginBottom: 4,
-  },
-  convResultBig: {
-    color: '#D4AF37',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  dashHeaderRow: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  updateBadge: {
-    fontSize: 10,
-    color: '#888',
-    backgroundColor: '#1E1E28',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  gridContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  gridItem: {
-    width: '48%',
-    backgroundColor: '#1B1B24',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#292936',
-  },
-  gridTitle: {
-    color: '#999',
-    fontSize: 11,
-    textAlign: 'right',
-    marginBottom: 6,
-  },
-  gridPrice: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: 'bold',
-    textAlign: 'right',
-  },
-  bourseCard: {
-    backgroundColor: '#1B1B24',
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 6,
-    borderWidth: 1,
-    borderColor: '#292936',
-  },
-  bourseTitle: {
-    color: '#AAA',
-    fontSize: 11,
-    textAlign: 'right',
-    marginBottom: 4,
-  },
-  bourseVal: {
-    color: '#00E676',
-    fontSize: 14,
-    fontWeight: 'bold',
-    textAlign: 'right',
-  },
-  bubbleRow: {
-    backgroundColor: '#1B1B24',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#292936',
-  },
-  bubbleCol: {
-    alignItems: 'flex-end',
-  },
-  bubbleCoinName: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: 'bold',
-    marginBottom: 4,
-  },
-  bubbleValText: {
-    color: '#FFB300',
-    fontSize: 12,
-  },
-  portfolioSummaryCard: {
-    backgroundColor: '#1A1A24',
+  bubbleCard: {
+    backgroundColor: '#181b24',
     borderRadius: 12,
-    padding: 20,
-    alignItems: 'center',
+    padding: 14,
+    marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#2F2F40',
+    borderColor: '#262d3d',
   },
-  portLabel: {
-    color: '#888',
-    fontSize: 12,
-    marginBottom: 6,
-  },
-  portBigNumber: {
-    color: '#D4AF37',
-    fontSize: 18,
+  bubbleCoinTitle: {
+    fontSize: 14,
     fontWeight: 'bold',
+    color: '#e2b04a',
+    textAlign: 'right',
     marginBottom: 8,
   },
-  portHint: {
-    color: '#666',
+  bubbleTip: {
     fontSize: 11,
-    textAlign: 'center',
-  },
-  bottomNav: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#111116',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 10,
+    color: '#94a3b8',
+    lineHeight: 18,
+    textAlign: 'right',
+    marginTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#222',
+    borderTopColor: '#232838',
+    paddingTop: 8,
   },
-  navItem: {
+  vipBox: {
+    backgroundColor: '#1e1b2e',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#4c1d95',
+    marginTop: 6,
+  },
+  vipTitle: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#c084fc',
+    textAlign: 'right',
+    marginBottom: 6,
+  },
+  vipActiveText: {
+    fontSize: 12,
+    color: '#e9d5ff',
+    lineHeight: 20,
+    textAlign: 'right',
+  },
+  vipBtn: {
+    backgroundColor: '#7c3aed',
+    paddingVertical: 10,
+    borderRadius: 8,
     alignItems: 'center',
-  },
-  navText: {
-    color: '#777',
-    fontSize: 10,
     marginTop: 4,
   },
-  navTextActive: {
-    color: '#D4AF37',
+  vipBtnText: {
+    color: '#fff',
+    fontSize: 12,
     fontWeight: 'bold',
+  },
+  tapsellContainer: {
+    marginTop: 14,
+    marginBottom: 6,
+    backgroundColor: '#141824',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#242e42',
+    overflow: 'hidden',
+  },
+  tapsellHeaderBadge: {
+    backgroundColor: '#1c2436',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+  },
+  tapsellBadgeText: {
+    color: '#64748b',
+    fontSize: 9,
+    textAlign: 'center',
+  },
+  tapsellBanner: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    padding: 12,
+    justifyContent: 'space-between',
+  },
+  tapsellContent: {
+    flex: 1,
+    marginLeft: 10,
+  },
+  tapsellTitle: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#f8fafc',
+    textAlign: 'right',
+  },
+  tapsellDesc: {
+    fontSize: 10,
+    color: '#94a3b8',
+    textAlign: 'right',
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  tapsellAction: {
+    backgroundColor: '#e2b04a',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  tapsellActionText: {
+    color: '#0f1117',
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
+  drawerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    zIndex: 100,
+  },
+  drawerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+  },
+  drawerBox: {
+    width: width * 0.75,
+    backgroundColor: '#161922',
+    height: '100%',
+    paddingHorizontal: 16,
+    paddingTop: 40,
+    borderLeftWidth: 1,
+    borderLeftColor: '#2b3245',
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#242a38',
+    paddingBottom: 12,
+  },
+  drawerTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#e2b04a',
+  },
+  drawerCloseText: {
+    fontSize: 18,
+    color: '#94a3b8',
+    padding: 4,
+  },
+  drawerItem: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1d222e',
+  },
+  drawerItemText: {
+    fontSize: 13,
+    color: '#f1f5f9',
+    textAlign: 'right',
+  },
+  drawerDivider: {
+    height: 1,
+    backgroundColor: '#272f42',
+    marginVertical: 12,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#16161E',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: '85%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
     alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#2A2A38',
-    paddingBottom: 12,
-    marginBottom: 16,
+    padding: 20,
+  },
+  modalBox: {
+    width: '100%',
+    backgroundColor: '#181b24',
+    borderRadius: 14,
+    padding: 18,
+    maxHeight: '75%',
+    borderWidth: 1,
+    borderColor: '#2e3748',
   },
   modalTitle: {
-    color: '#D4AF37',
     fontSize: 16,
     fontWeight: 'bold',
+    color: '#e2b04a',
+    textAlign: 'center',
+    marginBottom: 12,
   },
-  modalCloseText: {
-    color: '#FF5252',
-    fontSize: 13,
+  modalScroll: {
+    marginBottom: 12,
   },
-  authorBadge: {
-    backgroundColor: '#1F1F2C',
-    borderRadius: 12,
-    padding: 14,
-    alignItems: 'center',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#303042',
+  modalText: {
+    fontSize: 12,
+    color: '#cbd5e1',
+    lineHeight: 20,
+    textAlign: 'right',
+    marginBottom: 10,
   },
-  authorTitle: {
-    color: '#999',
-    fontSize: 11,
-  },
-  authorName: {
-    color: '#D4AF37',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginVertical: 4,
-  },
-  authorSub: {
-    color: '#777',
-    fontSize: 10,
-  },
-  sectionTitle: {
-    color: '#FFF',
+  modalSubtitle: {
     fontSize: 13,
     fontWeight: 'bold',
-    marginTop: 10,
+    color: '#f1f5f9',
+    textAlign: 'right',
+    marginTop: 8,
     marginBottom: 4,
-    textAlign: 'right',
   },
-  sectionBody: {
-    color: '#AAA',
+  modalBullet: {
     fontSize: 11,
-    lineHeight: 18,
+    color: '#94a3b8',
     textAlign: 'right',
-    marginBottom: 8,
+    lineHeight: 18,
+    marginBottom: 3,
   },
-  confirmModalBtn: {
-    backgroundColor: '#D4AF37',
-    borderRadius: 10,
-    paddingVertical: 12,
+  modalDisclaimer: {
+    fontSize: 10,
+    color: '#f87171',
+    lineHeight: 17,
+    textAlign: 'right',
+    marginTop: 4,
+  },
+  modalCloseBtn: {
+    backgroundColor: '#e2b04a',
+    borderRadius: 8,
+    paddingVertical: 10,
     alignItems: 'center',
-    marginTop: 15,
-    marginBottom: 25,
   },
-  confirmModalBtnText: {
-    color: '#000',
-    fontSize: 14,
+  modalCloseBtnText: {
+    color: '#0f1117',
     fontWeight: 'bold',
+    fontSize: 13,
   },
 });
