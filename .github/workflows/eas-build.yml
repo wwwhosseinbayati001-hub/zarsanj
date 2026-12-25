@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Standalone APK
 
 on:
   push:
@@ -32,17 +32,23 @@ jobs:
         run: |
           npx expo prebuild --platform android --clean
 
+      - name: Force Release Build with Debug Keystore
+        working-directory: android/app
+        run: |
+          # کدهای جاوااسکریپت به صورت کامپایل‌شده داخل APK ریخته می‌شوند
+          sed -i 's/signingConfig signingConfigs.release/signingConfig signingConfigs.debug/g' build.gradle
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Build Android Debug APK
+      - name: Build Standalone APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Zarsanj-Debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Zarsanj-App-Final
+          path: android/app/build/outputs/apk/release/app-release.apk
